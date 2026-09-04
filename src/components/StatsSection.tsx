@@ -71,6 +71,9 @@ const StatsSection = () => {
               <span className="font-semibold"> Gatify is positioned to capture this wave.</span>
             </p>
           </div>
+          <p className="mt-6 text-sm text-stone-400">
+            Figures are estimates based on industry and government housing reports; exact sourcing available on request.
+          </p>
         </div>
       </div>
     </section>

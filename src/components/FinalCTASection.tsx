@@ -3,15 +3,26 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Badge } from '@/components/ui/badge';
-import { Loader2, Twitter, Linkedin, Mail } from 'lucide-react';
+import { Loader2, Mail } from 'lucide-react';
 import { useWaitlistSignup } from '@/hooks/useWaitlistSignup';
+import { useToast } from '@/hooks/use-toast';
 
 const FinalCTASection = () => {
   const [formData, setFormData] = useState({ name: '', email: '', interest: '' });
   const { submitSignup, isLoading } = useWaitlistSignup();
+  const { toast } = useToast();
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+
+    if (!formData.interest) {
+      toast({
+        title: "Almost done",
+        description: "Please let us know which best describes you.",
+        variant: "destructive",
+      });
+      return;
+    }
 
     const result = await submitSignup({
       email: formData.email,
@@ -48,31 +59,49 @@ const FinalCTASection = () => {
           {/* Final Signup Form */}
           <form onSubmit={handleSubmit} className="max-w-xl mx-auto mb-12 space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <Input
-                placeholder="Your name"
-                value={formData.name}
-                onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                className="h-14 bg-white/20 border-white/30 text-white placeholder:text-white/70"
-                required
-                disabled={isLoading}
-              />
-              <Input
-                type="email"
-                placeholder="Your email"
-                value={formData.email}
-                onChange={(e) => setFormData({ ...formData, email: e.target.value })}
-                className="h-14 bg-white/20 border-white/30 text-white placeholder:text-white/70"
-                required
-                disabled={isLoading}
-              />
+              <div className="text-left">
+                <label htmlFor="waitlist-name" className="sr-only">
+                  Your name
+                </label>
+                <Input
+                  id="waitlist-name"
+                  name="name"
+                  placeholder="Your name"
+                  value={formData.name}
+                  onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+                  className="h-14 bg-white/20 border-white/30 text-white placeholder:text-white/70"
+                  autoComplete="name"
+                  required
+                  disabled={isLoading}
+                />
+              </div>
+              <div className="text-left">
+                <label htmlFor="waitlist-email" className="sr-only">
+                  Your email
+                </label>
+                <Input
+                  id="waitlist-email"
+                  name="email"
+                  type="email"
+                  placeholder="Your email"
+                  value={formData.email}
+                  onChange={(e) => setFormData({ ...formData, email: e.target.value })}
+                  className="h-14 bg-white/20 border-white/30 text-white placeholder:text-white/70"
+                  autoComplete="email"
+                  required
+                  disabled={isLoading}
+                />
+              </div>
             </div>
             <Select
               value={formData.interest}
               onValueChange={(value) => setFormData({ ...formData, interest: value })}
-              required
               disabled={isLoading}
             >
-              <SelectTrigger className="h-14 bg-white/20 border-white/30 text-white data-[placeholder]:text-white/70">
+              <SelectTrigger
+                aria-label="I am a..."
+                className="h-14 bg-white/20 border-white/30 text-white data-[placeholder]:text-white/70"
+              >
                 <SelectValue placeholder="I am a..." />
               </SelectTrigger>
               <SelectContent>
@@ -93,22 +122,8 @@ const FinalCTASection = () => {
             </Button>
           </form>
 
-          {/* Social Links */}
-          <div className="flex flex-col sm:flex-row items-center justify-center space-y-4 sm:space-y-0 sm:space-x-8 mb-12">
-            <a
-              href="#"
-              className="flex items-center space-x-2 text-terracotta-200 hover:text-white transition-colors"
-            >
-              <Twitter className="w-5 h-5" />
-              <span>Follow the Journey on Twitter</span>
-            </a>
-            <a
-              href="#"
-              className="flex items-center space-x-2 text-terracotta-200 hover:text-white transition-colors"
-            >
-              <Linkedin className="w-5 h-5" />
-              <span>Connect on LinkedIn</span>
-            </a>
+          {/* Contact */}
+          <div className="flex items-center justify-center mb-12">
             <a
               href="mailto:hello@gatify.in"
               className="flex items-center space-x-2 text-terracotta-200 hover:text-white transition-colors"

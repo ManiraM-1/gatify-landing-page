@@ -200,7 +200,7 @@ const PreviewSection = () => {
                           <div key={idx} className="bg-stone-900 rounded-lg p-2 flex items-center justify-between text-xs hover:shadow-md transition-shadow cursor-pointer border border-stone-800">
                             <div>
                               <div className="font-medium text-stone-200">{option.label}</div>
-                              <div className="text-stone-500 flex items-center gap-1">
+                              <div className="text-stone-400 flex items-center gap-1">
                                 <Clock className="w-3 h-3" /> {option.time}
                               </div>
                             </div>
@@ -211,18 +211,18 @@ const PreviewSection = () => {
                           <div key={idx} className="bg-stone-900 rounded-lg p-2 flex items-center justify-between text-xs hover:shadow-md transition-shadow cursor-pointer border border-stone-800">
                             <div>
                               <div className="font-medium text-stone-200">{option.label}</div>
-                              <div className="text-stone-500 flex items-center gap-1">
+                              <div className="text-stone-400 flex items-center gap-1">
                                 <MapPin className="w-3 h-3" /> {option.floor}
                               </div>
                             </div>
-                            <span className="text-[10px] text-stone-500">{option.interests}</span>
+                            <span className="text-[10px] text-stone-400">{option.interests}</span>
                           </div>
                         ))}
                         {activeFeature === 'events' && featureDetails.events.options.map((option, idx) => (
                           <div key={idx} className="bg-stone-900 rounded-lg p-2 flex items-center justify-between text-xs hover:shadow-md transition-shadow cursor-pointer border border-stone-800">
                             <div>
                               <div className="font-medium text-stone-200">{option.label}</div>
-                              <div className="text-stone-500 flex items-center gap-1">
+                              <div className="text-stone-400 flex items-center gap-1">
                                 <Calendar className="w-3 h-3" /> {option.date}
                               </div>
                             </div>
@@ -233,7 +233,7 @@ const PreviewSection = () => {
                           <div key={idx} className="bg-stone-900 rounded-lg p-2 flex items-center justify-between text-xs hover:shadow-md transition-shadow cursor-pointer border border-stone-800">
                             <div>
                               <div className="font-medium text-stone-200">{option.label}</div>
-                              <div className="text-stone-500">{option.category}</div>
+                              <div className="text-stone-400">{option.category}</div>
                             </div>
                             <Badge variant={option.priority === 'High' ? 'destructive' : 'secondary'} className={option.priority === 'High' ? 'text-[10px]' : 'text-[10px] bg-stone-800 text-stone-300'}>{option.priority}</Badge>
                           </div>

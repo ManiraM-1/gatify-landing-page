@@ -11,7 +11,7 @@ const FAQSection = () => {
     },
     {
       question: "How can I stay updated on progress?",
-      answer: "Follow us on Twitter for real-time updates, join our email newsletter for weekly progress reports, and check this page regularly for milestone updates. We believe in building in public, so you'll get behind-the-scenes access to our journey."
+      answer: "Join our waitlist for email updates on our progress, and check this page regularly for milestone updates. We believe in building in public, so you'll get behind-the-scenes access to our journey."
     },
     {
       question: "Can I provide feedback during development?",
@@ -23,7 +23,7 @@ const FAQSection = () => {
     },
     {
       question: "How can I get involved in the community?",
-      answer: "Join our email list, follow us on Twitter, participate in discussions with #GatifyJourney, vote on features, and apply for our beta testing program. We're building a movement, and every voice matters."
+      answer: "Join our email list, share your feedback directly with our founder, vote on features, and apply for our beta testing program. We're building a movement, and every voice matters."
     },
     {
       question: "Will this work for my specific community type?",
@@ -80,16 +80,10 @@ const FAQSection = () => {
             <p className="text-stone-400 mb-6">
               We're always happy to chat! Our founder personally responds to messages from the community.
             </p>
-            <div className="flex flex-col sm:flex-row space-y-4 sm:space-y-0 sm:space-x-4 justify-center">
-              <a
-                href="#"
-                className="bg-terracotta-600 text-white px-6 py-3 rounded-lg hover:bg-terracotta-700 transition-colors"
-              >
-                DM on Twitter
-              </a>
+            <div className="flex justify-center">
               <a
                 href="mailto:hello@gatify.in"
-                className="border border-stone-700 text-stone-300 px-6 py-3 rounded-lg hover:bg-stone-800 transition-colors"
+                className="bg-terracotta-600 text-white px-6 py-3 rounded-lg hover:bg-terracotta-700 transition-colors"
               >
                 Send Email
               </a>

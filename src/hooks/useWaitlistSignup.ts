@@ -17,9 +17,19 @@ export const useWaitlistSignup = () => {
     setIsLoading(true);
 
     try {
+      const subject = encodeURIComponent('Gatify waitlist signup');
+      const bodyLines = [
+        `Name: ${data.name || '-'}`,
+        `Email: ${data.email}`,
+        `Interest: ${data.interest_type || '-'}`,
+        `Source: ${data.signup_source}`,
+      ];
+      const body = encodeURIComponent(bodyLines.join('\n'));
+      window.location.href = `mailto:hello@gatify.in?subject=${subject}&body=${body}`;
+
       toast({
-        title: "Welcome to the community!",
-        description: "We'll keep you updated on our journey. Thanks for joining!",
+        title: "Almost there!",
+        description: "We've opened your email client so you can send us your details.",
       });
 
       return { success: true, isDuplicate: false };
@@ -27,7 +37,7 @@ export const useWaitlistSignup = () => {
       console.error('Waitlist signup error:', error);
       toast({
         title: "Something went wrong",
-        description: "Please try again or contact us directly.",
+        description: "Please email us directly at hello@gatify.in.",
         variant: "destructive",
       });
       return { success: false, error };

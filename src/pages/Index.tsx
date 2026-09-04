@@ -93,7 +93,7 @@ const Index = () => {
         {/* Footer */}
         <footer className="bg-stone-950 text-white py-12 border-t border-stone-800">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
               <div>
                 <div className="text-2xl font-bold text-terracotta-400 mb-4">
                   Gatify
@@ -103,25 +103,22 @@ const Index = () => {
                 </p>
               </div>
               <div>
-                <h3 className="font-semibold mb-4">Follow the Journey</h3>
-                <div className="space-y-2">
-                  <a href="#" className="text-stone-400 hover:text-white transition-colors block">
-                    Twitter
-                  </a>
-                  <a href="#" className="text-stone-400 hover:text-white transition-colors block">
-                    LinkedIn
-                  </a>
-                </div>
-              </div>
-              <div>
                 <h3 className="font-semibold mb-4">Contact</h3>
                 <p className="text-stone-400">
                   hello@gatify.in
                 </p>
               </div>
             </div>
-            <div className="border-t border-stone-800 mt-8 pt-8 text-center text-stone-500">
-              <p>&copy; 2024 Gatify. All rights reserved.</p>
+            <div className="border-t border-stone-800 mt-8 pt-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-stone-400">
+              <p>&copy; {new Date().getFullYear()} Gatify. All rights reserved.</p>
+              <div className="flex items-center gap-6">
+                <a href="/privacy" className="hover:text-white transition-colors">
+                  Privacy Policy
+                </a>
+                <a href="/terms" className="hover:text-white transition-colors">
+                  Terms of Service
+                </a>
+              </div>
             </div>
           </div>
         </footer>
