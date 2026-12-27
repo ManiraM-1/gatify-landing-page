@@ -1,0 +1,33 @@
+import { DemoProvider } from '../demo/DemoContext'
+import { SiteHeader } from '../layout/SiteHeader'
+import { CommitteeSection } from '../sections/CommitteeSection'
+import { FaqSection } from '../sections/FaqSection'
+import { FounderSection } from '../sections/FounderSection'
+import { PassSection } from '../sections/PassSection'
+import { TestingSection } from '../sections/TestingSection'
+import { WaitlistSection } from '../sections/WaitlistSection'
+import { SiteFooter } from '../layout/SiteFooter'
+import { Story } from '../story/Story'
+import { usePageTitle } from '../layout/usePageTitle'
+
+export function HomePage() {
+  usePageTitle('Gatify | The app for gated communities')
+  return (
+    <DemoProvider>
+      <a className="skip-link" href="#main">
+        Skip to content
+      </a>
+      <SiteHeader />
+      <main id="main">
+        <Story />
+        <PassSection />
+        <CommitteeSection />
+        <TestingSection />
+        <FounderSection />
+        <FaqSection />
+        <WaitlistSection />
+      </main>
+      <SiteFooter />
+    </DemoProvider>
+  )
+}
