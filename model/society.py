@@ -7,6 +7,15 @@ GRASS = srgb('#557060'); GRASS2 = srgb('#5F7866'); HEDGE = srgb('#44604A'); WOOD
 METAL = srgb('#3A4052'); TANK = srgb('#23262F'); SOLAR = srgb('#1B2747'); COURT = srgb('#33539B'); COURTB = srgb('#64798C')
 BASE = srgb('#20294A'); TABLE = srgb('#3A4468')
 
+PLAIN, LEAF, GRASSY, ASPHALT, PAVED, METALLIC, PLAYING, WOODEN, PAINTED, DARK_GLASS, HEDGED, CONCRETE, MARKING = range(13)
+SURFACE = {GRASS: GRASSY, GRASS2: GRASSY, ROAD: ASPHALT, PAVE: PAVED, PAVE2: PAVED, METAL: METALLIC, SOLAR: DARK_GLASS, COURT: PLAYING, COURTB: PLAYING, WOOD: WOODEN,
+           HEDGE: HEDGED, KERB: CONCRETE, STONE: CONCRETE, TANK: CONCRETE, LINE: MARKING}
+
+def surface(face):
+    if face['e'] in ('leaf', 'frond'): return LEAF
+    if isinstance(face['e'], int): return face['e']
+    return SURFACE.get(face['c'], PLAIN)
+
 LAMPS = []; COURT_LIGHTS = []; SPOTS = []
 
 def window(k, a, b, c, d, lit, tone, seed):
@@ -166,7 +175,7 @@ def palm(k, x, y, h=7):
             for side in (-1, 1):
                 q = lambda t, w, dz: (x + ca * t[0] - sa * w, y + sa * t[0] + ca * w, h + t[1] + dz)
                 P = [q(prof[j], 0, .1), q(prof[j + 1], 0, .1), q(prof[j + 1], side * wid[j + 1], -.12), q(prof[j], side * wid[j], -.12)]
-                k.poly(P if side > 0 else P[::-1], col, 2)
+                k.poly(P if side > 0 else P[::-1], col, 2, extra='frond')
 
 def car(k, x, y, deg, color, kind='car'):
     k.at(x, y, 0, deg)
@@ -177,18 +186,18 @@ def car(k, x, y, deg, color, kind='car'):
         body = [(-2.15, .3), (-2.2, .62), (-2.05, .82), (-1.0, .95), (1.55, .98), (2.1, .9), (2.15, .6), (2.1, .3)]
         top = [(-1.05, .95), (-.35, 1.46), (1.0, 1.48), (1.75, .97)]
     W = .88
-    def extr(pr, w, w2, col, dens=5):
+    def extr(pr, w, w2, col, dens=5, kind=PAINTED):
         n = len(pr); zlo = pr[0][1]; zhi = max(p[1] for p in pr)
         ww = lambda z: w + (w2 - w) * (z - zlo) / (zhi - zlo + 1e-6)
         L = [(p[0], -ww(p[1]), p[1]) for p in pr]; R = [(p[0], ww(p[1]), p[1]) for p in pr]
-        k.poly(L[::-1], col, dens); k.poly(R, col, dens)
+        k.poly(L[::-1], col, dens, extra=kind); k.poly(R, col, dens, extra=kind)
         for i in range(n):
             j = (i + 1) % n
-            k.poly([L[i], L[j], R[j], R[i]], col, dens)
+            k.poly([L[i], L[j], R[j], R[i]], col, dens, extra=kind)
     extr(body, W, W, color)
-    gl = srgb('#0A0D18'); extr(top, W - .04, W - .2, gl)
+    gl = srgb('#0A0D18'); extr(top, W - .04, W - .2, gl, kind=DARK_GLASS)
     a = top[1]; b = top[2]
-    k.poly([(a[0] + .05, -W + .17, a[1] + .02), (b[0] - .03, -W + .17, b[1] + .02), (b[0] - .03, W - .17, b[1] + .02), (a[0] + .05, W - .17, a[1] + .02)], color)
+    k.poly([(a[0] + .05, -W + .17, a[1] + .02), (b[0] - .03, -W + .17, b[1] + .02), (b[0] - .03, W - .17, b[1] + .02), (a[0] + .05, W - .17, a[1] + .02)], color, extra=PAINTED)
     for wx in (-1.35, 1.35):
         for s in (-1, 1):
             n = 12; P = [(wx + .33 * math.cos(2 * math.pi * i / n), s * (W + .02), .33 + .33 * math.sin(2 * math.pi * i / n)) for i in range(n)]

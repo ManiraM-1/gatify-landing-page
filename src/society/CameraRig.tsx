@@ -3,7 +3,7 @@ import { useEffect, useRef, type RefObject } from 'react'
 import { MathUtils, Vector3, type PerspectiveCamera } from 'three'
 import { CHAPTERS, type Shot } from '../story/chapters'
 import { approach, ease, lerp } from './motion'
-import { sharedUniforms } from './uniforms'
+import { focusUniforms, sharedUniforms } from './uniforms'
 
 interface Props {
   progress: RefObject<number>
@@ -17,6 +17,7 @@ function blend(a: Shot, b: Shot, t: number): Shot {
     turn: lerp(a.turn, b.turn, t),
     tilt: lerp(a.tilt, b.tilt, t),
     distance: lerp(a.distance, b.distance, t),
+    keep: [lerp(a.keep[0], b.keep[0], t), lerp(a.keep[1], b.keep[1], t), lerp(a.keep[2], b.keep[2], t)],
     shift: lerp(a.shift ?? 0, b.shift ?? 0, t),
   }
 }
@@ -97,6 +98,8 @@ export function CameraRig({ progress, label, still }: Props) {
     if (wide) view.setViewOffset(width, height, -width * (shot.shift ?? 0) * room, -height * 0.05, width, height)
     else view.setViewOffset(width, height, 0, -height * 0.12, width, height)
     view.updateMatrixWorld()
+    focusUniforms.uFocus.value = reach
+    focusUniforms.uKeep.value.set(...shot.keep)
 
     if (label.current) {
       const nearest = Math.round(smooth.current)

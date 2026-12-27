@@ -1,18 +1,11 @@
 import { useMemo } from 'react'
-import {
-  AdditiveBlending,
-  BufferGeometry,
-  CustomBlending,
-  DoubleSide,
-  Float32BufferAttribute,
-  MeshBasicMaterial,
-  NoBlending,
-  OneFactor,
-  ShaderMaterial,
-} from 'three'
+import { BufferGeometry, DoubleSide, Float32BufferAttribute, NoBlending } from 'three'
 import scene from './assets/scene.json'
 import type { SocietyAssets } from './loadSociety'
-import { buildingShader, bulbShader, glowShader, waterShader, windowShader } from './shaders'
+import { NOT_MIRRORED, addedLight, plainMaterial, shaderMaterial } from './materials'
+import { buildingShader } from './shaders/building'
+import { bulbShader, glowShader } from './shaders/lights'
+import { waterShader, windowShader } from './shaders/panes'
 import { sharedUniforms } from './uniforms'
 
 const CORNERS = [
@@ -56,16 +49,13 @@ function glowQuads(): BufferGeometry {
   return geometry
 }
 
-function shaderMaterial(shader: { vertex: string; fragment: string }, extra = {}) {
-  return new ShaderMaterial({ vertexShader: shader.vertex, fragmentShader: shader.fragment, uniforms: sharedUniforms, ...extra })
-}
-
-export function Buildings({ assets }: { assets: SocietyAssets }) {
+export function Buildings({ assets, detail }: { assets: SocietyAssets; detail: number }) {
   const { parts } = assets
 
   const materials = useMemo(
     () => ({
       building: shaderMaterial(buildingShader, {
+        defines: { DETAIL: detail },
         uniforms: {
           ...sharedUniforms,
           uBaseLight: { value: assets.baseLight },
@@ -78,34 +68,21 @@ export function Buildings({ assets }: { assets: SocietyAssets }) {
       window: shaderMaterial(windowShader, { side: DoubleSide }),
       water: shaderMaterial(waterShader),
       bulb: shaderMaterial(bulbShader, { side: DoubleSide }),
-      glow: shaderMaterial(glowShader, {
-        transparent: true,
-        depthWrite: false,
-        blending: CustomBlending,
-        blendSrc: OneFactor,
-        blendDst: OneFactor,
-      }),
-      glass: new MeshBasicMaterial({
-        color: '#7f93d6',
-        transparent: true,
-        opacity: 0.1,
-        side: DoubleSide,
-        depthWrite: false,
-        blending: AdditiveBlending,
-      }),
+      glow: shaderMaterial(glowShader, addedLight),
+      glass: plainMaterial('#0d0f16', { ...addedLight, side: DoubleSide }),
     }),
-    [assets],
+    [assets, detail],
   )
   const glows = useMemo(glowQuads, [])
 
   return (
     <group>
       <mesh geometry={parts.static} material={materials.building} />
-      <mesh geometry={parts.table} material={materials.building} />
+      <mesh geometry={parts.table} material={materials.building} layers={NOT_MIRRORED} />
       <mesh geometry={parts.win} material={materials.window} />
-      <mesh geometry={parts.water} material={materials.water} />
+      <mesh geometry={parts.water} material={materials.water} layers={NOT_MIRRORED} />
       <mesh geometry={parts.glow} material={materials.bulb} />
-      <mesh geometry={parts.glass} material={materials.glass} renderOrder={2} />
+      <mesh geometry={parts.glass} material={materials.glass} layers={NOT_MIRRORED} renderOrder={2} />
       <mesh geometry={glows} material={materials.glow} renderOrder={3} frustumCulled={false} />
     </group>
   )

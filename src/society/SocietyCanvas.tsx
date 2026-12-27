@@ -5,8 +5,11 @@ import { Buildings } from './Buildings'
 import { CameraRig } from './CameraRig'
 import { Court } from './Court'
 import { Gate } from './Gate'
+import { LightShafts } from './LightShafts'
 import { loadSociety, type SocietyAssets } from './loadSociety'
 import { approach } from './motion'
+import { LEVELS, QualityWatch, firstLevel } from './quality'
+import { SceneRenderer } from './SceneRenderer'
 import { StreetLight } from './StreetLight'
 import { sharedUniforms } from './uniforms'
 import { VisitorVehicle } from './VisitorVehicle'
@@ -37,8 +40,8 @@ function ReadySignal({ onReady }: { onReady: () => void }) {
 
 export default function SocietyCanvas({ progress, label, chapter, running, still, onReady }: Props) {
   const { state } = useDemo()
+  const [level, setLevel] = useState(firstLevel)
   const [assets, setAssets] = useState<SocietyAssets | null>(null)
-  const small = window.innerWidth < 900
 
   useEffect(() => {
     let current = true
@@ -54,7 +57,7 @@ export default function SocietyCanvas({ progress, label, chapter, running, still
   return (
     <Canvas
       flat
-      dpr={[1, small ? 1.5 : 1.75]}
+      dpr={Math.min(window.devicePixelRatio, LEVELS[level].sharpness)}
       frameloop={running ? 'always' : 'never'}
       camera={{ fov: 16.5, near: 20, far: 900, position: [-90, 110, 270] }}
       gl={{ antialias: true, alpha: true, powerPreference: 'high-performance' }}
@@ -63,16 +66,16 @@ export default function SocietyCanvas({ progress, label, chapter, running, still
     >
       {assets && (
         <>
-          <hemisphereLight args={['#93a6ec', '#5a4a4a', 1.5]} />
-          <directionalLight position={[-40, 60, 60]} color="#b9c6ff" intensity={1.1} />
-          <directionalLight position={[50, 30, 10]} color="#ffc48f" intensity={0.8} />
-          <Buildings assets={assets} />
+          <Buildings assets={assets} detail={LEVELS[level].detail} />
           <Gate assets={assets} />
           <VisitorVehicle assets={assets} still={still} />
           <Court assets={assets} still={still} />
           <StreetLight still={still} />
+          <LightShafts />
           <TowerHighlight on={chapter === 3 && !state.noticeRead} />
           <CameraRig progress={progress} label={label} still={still} />
+          <SceneRenderer quality={LEVELS[level]} />
+          <QualityWatch key={level} level={level} onSlow={() => setLevel(level + 1)} />
           <ReadySignal onReady={onReady} />
         </>
       )}

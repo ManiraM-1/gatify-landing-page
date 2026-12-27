@@ -5,7 +5,7 @@ import { GATE_SECONDS, useDemo } from '../demo/DemoContext'
 import { VISITORS } from '../demo/visitors'
 import type { SocietyAssets } from './loadSociety'
 import { ease } from './motion'
-import { moverMaterial } from './moverMaterial'
+import { NOT_MIRRORED, contactShadowMaterial, moverMaterial, plainMaterial } from './materials'
 
 const path = (points: [number, number][]) => new CatmullRomCurve3(points.map(([x, z]) => new Vector3(x, 0.16, z)), false, 'centripetal')
 
@@ -31,19 +31,8 @@ const beamMaterial = new ShaderMaterial({
   `,
 })
 
-const shadowMaterial = new ShaderMaterial({
-  transparent: true,
-  depthWrite: false,
-  vertexShader: beamMaterial.vertexShader,
-  fragmentShader: `
-    varying vec2 vUv;
-    void main() {
-      vec2 p = (vUv - 0.5) * 2.0;
-      float d = length(max(abs(p) - vec2(0.55, 0.3), 0.0)) / 0.55;
-      gl_FragColor = vec4(0.01, 0.015, 0.05, 0.62 * pow(max(0.0, 1.0 - d), 1.5));
-    }
-  `,
-})
+const headlightMaterial = plainMaterial('#fff1d6')
+const tailLightMaterial = plainMaterial('#e2342f')
 
 export function VisitorVehicle({ assets, still }: { assets: SocietyAssets; still: boolean }) {
   const { state } = useDemo()
@@ -95,22 +84,20 @@ export function VisitorVehicle({ assets, still }: { assets: SocietyAssets; still
   return (
     <group ref={car}>
       <mesh geometry={assets.parts[vehicle]} material={moverMaterial} scale={vehicle === 'bike' ? 1.25 : 1.12} />
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.02, 0]} material={shadowMaterial} renderOrder={1}>
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.02, 0]} material={contactShadowMaterial} layers={NOT_MIRRORED} renderOrder={1}>
         <planeGeometry args={vehicle === 'bike' ? [3, 2] : [6.6, 4.2]} />
       </mesh>
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[nose - 5.4, 0.05, 0]} material={beamMaterial} renderOrder={2}>
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[nose - 5.4, 0.05, 0]} material={beamMaterial} layers={NOT_MIRRORED} renderOrder={2}>
         <planeGeometry args={[11, 6]} />
       </mesh>
       {(vehicle === 'bike' ? [0] : [-0.62, 0.62]).map((z) => (
-        <mesh key={z} position={[nose - 0.32, 0.8, z]}>
+        <mesh key={z} position={[nose - 0.32, 0.8, z]} material={headlightMaterial}>
           <sphereGeometry args={[0.14, 10, 8]} />
-          <meshBasicMaterial color="#fff1d6" toneMapped={false} />
         </mesh>
       ))}
       {(vehicle === 'bike' ? [0] : [-0.72, 0.72]).map((z) => (
-        <mesh key={z} position={[-nose + 0.24, 0.82, z]}>
+        <mesh key={z} position={[-nose + 0.24, 0.82, z]} material={tailLightMaterial}>
           <boxGeometry args={[0.06, 0.14, 0.26]} />
-          <meshBasicMaterial color="#e2342f" toneMapped={false} />
         </mesh>
       ))}
     </group>

@@ -2,7 +2,7 @@ import sys, os, json, math, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import numpy as np, bpy
 from mathutils import Vector
-import society
+import society, sky
 MODE = sys.argv[1]; SIZE = int(sys.argv[2]); SPP = int(sys.argv[3]); OUT = sys.argv[4]
 PASSES = sys.argv[5].split(',') if len(sys.argv) > 5 else ['base']
 os.makedirs(OUT, exist_ok=True)
@@ -69,24 +69,34 @@ st, SV, SF, SU = mesh('static', polys, True, True)
 m = bpy.data.materials.new('m'); m.use_nodes = True; nt = m.node_tree; nt.nodes.clear()
 o = nt.nodes.new('ShaderNodeOutputMaterial'); d = nt.nodes.new('ShaderNodeBsdfDiffuse'); a = nt.nodes.new('ShaderNodeVertexColor'); a.layer_name = 'Col'
 nt.links.new(a.outputs[0], d.inputs[0]); nt.links.new(d.outputs[0], o.inputs[0]); st.data.materials.append(m)
+LEAVES = [i for i, q in enumerate(polys) if q['e'] in ('leaf', 'frond')]
+if MODE != 'view':
+    bv, bf, bu = [], [], []
+    for i in LEAVES:
+        q = polys[i]; n_ = len(q['p']); s0 = len(bv); bv += q['p'][::-1]; bf.append(list(range(s0, s0 + n_)))
+        r = rects[i]; X, Y = pos[i]; bu += [((X + t[0] * r[0]) / SIZE, (Y + t[1] * r[1]) / SIZE) for t in r[2]][::-1]
+    bm = bpy.data.meshes.new('backs'); bm.from_pydata(bv, [], bf); bm.update()
+    bl = bm.uv_layers.new(name='UV'); bl.data.foreach_set('uv', np.array(bu, dtype=np.float32).ravel())
+    ba = bm.color_attributes.new('Col', 'FLOAT_COLOR', 'CORNER'); ba.data.foreach_set('color', np.array([(*polys[i]['c'], 1) for i in LEAVES for _ in polys[i]['p']], dtype=np.float32).ravel())
+    backs = bpy.data.objects.new('backs', bm); sc.collection.objects.link(backs); bm.materials.append(m); backs.hide_render = True
 
 def emis(name, col, s):
     mm = bpy.data.materials.new(name); mm.use_nodes = True; n = mm.node_tree; n.nodes.clear()
     oo = n.nodes.new('ShaderNodeOutputMaterial'); e = n.nodes.new('ShaderNodeEmission'); e.inputs[0].default_value = (*col, 1); e.inputs[1].default_value = s
     n.links.new(e.outputs[0], oo.inputs[0]); return mm
-WARM = (1.0, .62, .32)
+WARM = (1.0, .62, .32); SKY = .56
+KEEP = ('static', 'backs')
 def set_pass(p):
-    for ob in [o for o in sc.objects if o.name != 'static']: bpy.data.objects.remove(ob)
+    for ob in [o for o in sc.objects if o.name not in KEEP]: bpy.data.objects.remove(ob)
     w = bpy.data.worlds.new('w'); sc.world = w; w.use_nodes = True; nt = w.node_tree; nt.nodes.clear()
     out = nt.nodes.new('ShaderNodeOutputWorld'); bg = nt.nodes.new('ShaderNodeBackground'); nt.links.new(bg.outputs[0], out.inputs[0])
     if p == 'base':
-        tc = nt.nodes.new('ShaderNodeTexCoord'); sep = nt.nodes.new('ShaderNodeSeparateXYZ'); ramp = nt.nodes.new('ShaderNodeValToRGB')
-        nt.links.new(tc.outputs['Generated'], sep.inputs[0]); nt.links.new(sep.outputs[2], ramp.inputs[0]); nt.links.new(ramp.outputs[0], bg.inputs[0])
-        e = ramp.color_ramp.elements; e[0].position = 0; e[0].color = (.30, .30, .55, 1); e[1].position = .8; e[1].color = (.10, .19, .52, 1)
-        bg.inputs[1].default_value = .5
-        s = bpy.data.lights.new('sun', 'SUN'); s.energy = .7; s.angle = .35; s.color = (.62, .72, 1.0)
+        view = sky.evening(); photo = bpy.data.images.new('sky', sky.W, sky.H, float_buffer=True, is_data=True)
+        photo.pixels.foreach_set(np.concatenate([view, np.ones_like(view[..., :1])], -1).ravel())
+        env = nt.nodes.new('ShaderNodeTexEnvironment'); env.image = photo; nt.links.new(env.outputs[0], bg.inputs[0]); bg.inputs[1].default_value = SKY
+        s = bpy.data.lights.new('sun', 'SUN'); s.energy = 1.15; s.angle = .22; s.color = (.62, .72, 1.0)
         so = bpy.data.objects.new('sun', s); so.rotation_euler = Vector((.62, .55, -.62)).to_track_quat('-Z', 'Y').to_euler(); sc.collection.objects.link(so)
-        r = bpy.data.lights.new('rim', 'SUN'); r.energy = .55; r.angle = .2; r.color = (1.0, .66, .55)
+        r = bpy.data.lights.new('rim', 'SUN'); r.energy = .75; r.angle = .16; r.color = (1.0, .66, .55)
         ro = bpy.data.objects.new('rim', r); ro.rotation_euler = Vector((-.8, .1, -.3)).to_track_quat('-Z', 'Y').to_euler(); sc.collection.objects.link(ro)
         for i, (x, y, z, pw, rad) in enumerate(society.LAMPS):
             l = bpy.data.lights.new('l', 'POINT'); l.energy = pw * 6.5; l.shadow_soft_size = rad * .5; l.color = WARM
@@ -94,7 +104,7 @@ def set_pass(p):
         ob, *_ = mesh('win', [q for q in k.windows if q['e'][0] > .05]); ob.data.materials.append(emis('w', WARM, 1.5))
         ob, *_ = mesh('wat', k.water); ob.data.materials.append(emis('wa', (.16, .5, .75), 1.0))
     else:
-        bg.inputs[1].default_value = 0
+        bg.inputs[1].default_value = 0; bg.inputs[0].default_value = (0, 0, 0, 1)
         if p == 'court':
             for (x, y, z, pw, t) in society.COURT_LIGHTS:
                 l = bpy.data.lights.new('l', 'SPOT'); l.energy = pw * 40; l.spot_size = 1.35; l.spot_blend = .9; l.shadow_soft_size = .3; l.color = (.93, .96, 1.0)
@@ -135,19 +145,26 @@ else:
     grp = {'base': 0, 'court': 1, 'lamp': 2, 'sign': 3, 'off': 4}
     Q = [(0, 0), (1, 0), (1, 1), (0, 1)]
     d = {}
-    S = flat(polys, lambda q, n_: [q['c']] * n_); d.update(static_p=S['p'], static_i=S['i'], static_c=S['a'], static_uv=np.array(SU, np.float32))
+    S = flat(polys, lambda q, n_: [q['c']] * n_); K = flat(polys, lambda q, n_: [society.surface(q)] * n_); d.update(static_k=K['a'].astype(np.uint8), static_p=S['p'], static_i=S['i'], static_c=S['a'], static_uv=np.array(SU, np.float32))
     W = flat(k.windows, lambda q, n_: [(*q['e'], *Q[i]) for i in range(4)]); d.update(win_p=W['p'], win_i=W['i'], win_a=W['a'])
     for nme, L in (('glass', k.glass), ('water', k.water)):
         G = flat(L, lambda q, n_: [Q[i] for i in range(n_)]); d.update({nme + '_p': G['p'], nme + '_i': G['i'], nme + '_a': G['a']})
     G = flat(k.glow, lambda q, n_: [(grp[q['e'][0]], q['e'][1])] * n_); d.update(glow_p=G['p'], glow_i=G['i'], glow_a=G['a'])
-    np.savez(OUT + '/geo.npz', leaf=np.array([q['e'] == 'leaf' for q in polys]), centre=np.array([np.mean(q['p'], 0) for q in polys]), rects=np.array([[*pos[i], rects[i][0], rects[i][1]] for i in range(len(rects))]), **d); json.dump(dict(anchors=anchors, lamps=society.LAMPS, court=[c[:3] for c in society.COURT_LIGHTS]), open(OUT + '/anchors.json', 'w'))
+    np.savez(OUT + '/geo.npz', leaf=np.array([q['e'] == 'leaf' for q in polys]), through=np.array([q['e'] in ('leaf', 'frond') for q in polys]), centre=np.array([np.mean(q['p'], 0) for q in polys]), rects=np.array([[*pos[i], rects[i][0], rects[i][1]] for i in range(len(rects))]), **d); json.dump(dict(anchors=anchors, lamps=society.LAMPS, court=[c[:3] for c in society.COURT_LIGHTS]), open(OUT + '/anchors.json', 'w'))
     print({q: v.shape for q, v in d.items()})
     n = nt.nodes.new('ShaderNodeTexImage'); nt.nodes.active = n
-    for p in PASSES:
-        t = time.time(); set_pass(p)
-        im = bpy.data.images.new('L' + p, SIZE, SIZE, float_buffer=True, alpha=True); im.generated_color = (0, 0, 0, 0); n.image = im
-        bpy.ops.object.select_all(action='DESELECT'); st.select_set(True); bpy.context.view_layer.objects.active = st
+    def bake(name, ob, spp):
+        t = time.time(); sc.cycles.samples = spp; backs.hide_render = ob is not backs
+        im = bpy.data.images.new('L' + name, SIZE, SIZE, float_buffer=True, alpha=True); im.generated_color = (0, 0, 0, 0); n.image = im
+        bpy.ops.object.select_all(action='DESELECT'); ob.select_set(True); bpy.context.view_layer.objects.active = ob
         b = sc.render.bake; b.use_pass_direct = True; b.use_pass_indirect = True; b.use_pass_color = False; b.margin = 1; b.margin_type = 'EXTEND'
-        bpy.ops.object.bake(type='DIFFUSE', pass_filter={'DIRECT', 'INDIRECT'})
+        if name == 'corners': bpy.ops.object.bake(type='AO')
+        else: bpy.ops.object.bake(type='DIFFUSE', pass_filter={'DIRECT', 'INDIRECT'})
         A = np.empty(SIZE * SIZE * 4, dtype=np.float32); im.pixels.foreach_get(A); A = A.reshape(SIZE, SIZE, 4)
-        np.save(f'{OUT}/{p}.npy', A.astype(np.float16)); print(p, 'max', A[..., :3].max(), 'pct', np.percentile(A[..., :3], [50, 90, 99, 99.8]), round(time.time() - t), 's', flush=True)
+        np.save(f'{OUT}/{name}.npy', A.astype(np.float16)); print(name, 'max', A[..., :3].max(), 'pct', np.percentile(A[..., :3], [50, 90, 99, 99.8]), round(time.time() - t), 's', flush=True)
+        bpy.data.images.remove(im)
+    for p in PASSES:
+        set_pass(p)
+        if p == 'base':
+            sc.world.light_settings.distance = 3.5; bake('corners', st, SPP // 2)
+        bake(p, st, SPP); bake(p + '-through', backs, SPP // 2)

@@ -3,13 +3,13 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import society
 from kit import Kit, srgb
 def pack(k):
-    P, N, C, I = [], [], [], []
+    P, N, C, I, K = [], [], [], [], []
     for q in k.static:
         p = np.array(q['p'], float); b = len(P); n = np.zeros(3)
         for i in range(len(p)): n += np.cross(p[i] - p[0], p[(i + 1) % len(p)] - p[0])
         n /= np.linalg.norm(n) + 1e-9
-        P += list(p); N += [n] * len(p); C += [q['c']] * len(p); I += [v for i in range(1, len(p) - 1) for v in (b, b + i, b + i + 1)]
-    return dict(p=np.array(P, np.float32), n=np.array(N, np.float32), c=np.array(C, np.float32), i=np.array(I, np.uint32))
+        P += list(p); N += [n] * len(p); C += [q['c']] * len(p); K += [society.surface(q)] * len(p); I += [v for i in range(1, len(p) - 1) for v in (b, b + i, b + i + 1)]
+    return dict(p=np.array(P, np.float32), n=np.array(N, np.float32), c=np.array(C, np.float32), i=np.array(I, np.uint32), k=np.array(K, np.uint8))
 out = {}
 def add(name, fn):
     k = Kit(3); fn(k)

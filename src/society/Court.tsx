@@ -4,12 +4,24 @@ import type { Group, Mesh } from 'three'
 import { useDemo } from '../demo/DemoContext'
 import type { SocietyAssets } from './loadSociety'
 import { approach } from './motion'
-import { moverMaterial } from './moverMaterial'
+import { NOT_MIRRORED, moverMaterial, plainMaterial, softShadowMaterial } from './materials'
 import { sharedUniforms } from './uniforms'
 
 const COURT_X = -27.7
 const NET_Z = 26.25
 const RALLY = 1.15
+
+const shuttleMaterial = plainMaterial('#ffffff')
+
+function PlayerShadows() {
+  return [0.55, -0.55, 2.55, -2.55].map((turn) => (
+    <group key={turn} rotation={[0, turn, 0]}>
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.05, 0.95]} material={softShadowMaterial} layers={NOT_MIRRORED} renderOrder={1}>
+        <planeGeometry args={[1, 3]} />
+      </mesh>
+    </group>
+  ))
+}
 
 export function Court({ assets, still }: { assets: SocietyAssets; still: boolean }) {
   const { state } = useDemo()
@@ -61,20 +73,21 @@ export function Court({ assets, still }: { assets: SocietyAssets; still: boolean
   return (
     <group ref={players} position={[COURT_X, 0.2, NET_Z]} visible={false}>
       <group ref={near} position={[0, 0, 4.8]} rotation={[0, Math.PI, 0]}>
+        <PlayerShadows />
         <mesh geometry={playerA} material={moverMaterial} scale={1.1} />
         <group ref={nearArm} position={[0.25, 1.5, 0]}>
           <mesh geometry={arm} material={moverMaterial} scale={1.25} />
         </group>
       </group>
       <group ref={far} position={[0, 0, -4.8]}>
+        <PlayerShadows />
         <mesh geometry={playerB} material={moverMaterial} scale={1.1} />
         <group ref={farArm} position={[0.25, 1.5, 0]}>
           <mesh geometry={arm} material={moverMaterial} scale={1.25} />
         </group>
       </group>
-      <mesh ref={shuttle}>
+      <mesh ref={shuttle} material={shuttleMaterial}>
         <sphereGeometry args={[0.11, 8, 6]} />
-        <meshBasicMaterial color="#ffffff" toneMapped={false} />
       </mesh>
     </group>
   )

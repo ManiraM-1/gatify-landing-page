@@ -1,10 +1,12 @@
-import { Box3, BufferAttribute, LinearFilter, NoColorSpace, Texture, TextureLoader, Vector3, type BufferGeometry, type Mesh } from 'three'
+import { Box3, BufferAttribute, LinearFilter, LinearMipmapLinearFilter, NoColorSpace, RepeatWrapping, Texture, TextureLoader, Vector3, type BufferGeometry, type Mesh } from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js'
 import modelUrl from './assets/society.glb?url'
 import baseLightUrl from './assets/light-base.webp?url'
 import courtLightUrl from './assets/light-court.webp?url'
 import lampLightUrl from './assets/light-lamp.webp?url'
+import skyUrl from './assets/sky.webp?url'
+import { sharedUniforms } from './uniforms'
 
 export type PartName =
   | 'static'
@@ -39,6 +41,14 @@ async function loadLight(url: string): Promise<Texture> {
   return texture
 }
 
+async function loadSky(): Promise<Texture> {
+  const texture = await new TextureLoader().loadAsync(skyUrl)
+  texture.colorSpace = NoColorSpace
+  texture.wrapS = RepeatWrapping
+  texture.minFilter = LinearMipmapLinearFilter
+  return texture
+}
+
 async function loadParts(): Promise<Record<PartName, BufferGeometry>> {
   const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder)
   const model = await loader.loadAsync(modelUrl)
@@ -69,8 +79,11 @@ function bakeTransform(mesh: Mesh): BufferGeometry {
 let pending: Promise<SocietyAssets> | null = null
 
 export function loadSociety(): Promise<SocietyAssets> {
-  pending ??= Promise.all([loadParts(), loadLight(baseLightUrl), loadLight(courtLightUrl), loadLight(lampLightUrl)]).then(
-    ([parts, baseLight, courtLight, lampLight]) => ({ parts, baseLight, courtLight, lampLight }),
+  pending ??= Promise.all([loadParts(), loadLight(baseLightUrl), loadLight(courtLightUrl), loadLight(lampLightUrl), loadSky()]).then(
+    ([parts, baseLight, courtLight, lampLight, sky]) => {
+      sharedUniforms.uSky.value = sky
+      return { parts, baseLight, courtLight, lampLight }
+    },
   )
   return pending
 }

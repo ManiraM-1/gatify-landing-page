@@ -4,7 +4,7 @@ import type { Group } from 'three'
 import { useDemo } from '../demo/DemoContext'
 import type { SocietyAssets } from './loadSociety'
 import { approach } from './motion'
-import { moverMaterial } from './moverMaterial'
+import { moverMaterial } from './materials'
 
 export function Gate({ assets }: { assets: SocietyAssets }) {
   const { state } = useDemo()

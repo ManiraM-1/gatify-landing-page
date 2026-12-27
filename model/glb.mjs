@@ -13,4 +13,5 @@ await doc.transform(meshopt({ encoder: MeshoptEncoder, level: 'high', quantizePo
 const io = new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({ 'meshopt.encoder': MeshoptEncoder })
 await io.write(out + '/society.glb', doc)
 for (const p of ['base', 'court', 'lamp']) if (fs.existsSync(raw + p + '.png')) { await sharp(raw + p + '.png').webp({ quality: p === 'base' ? 88 : 80, smartSubsample: true }).toFile(`${out}/light-${p}.webp`) }
+await sharp(raw + 'sky.png').webp({ quality: 86, smartSubsample: true }).toFile(`${out}/sky.webp`)
 for (const f of fs.readdirSync(out)) console.log(f, fs.statSync(out + '/' + f).size)

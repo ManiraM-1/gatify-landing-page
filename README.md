@@ -21,6 +21,7 @@ Open http://localhost:8080. `npm run build` checks the types and writes the fini
 | `src/story` | The top of the page: scrolling, chapter text, layout. Edit the words in `chapters.ts` |
 | `src/phone` | The resident app screens inside the phone |
 | `src/society` | The 3D society: buildings, gate, vehicles, court, camera |
+| `src/society/shaders` | The small programs that run on the graphics card and decide the colour of every point |
 | `src/demo` | The shared demo state. `state.ts` works like a small service class: every tap is an action, and one method decides the new state |
 | `src/sections` | Everything below the 3D demo |
 | `src/layout` | Header, footer, legal page layout |
@@ -31,6 +32,20 @@ Open http://localhost:8080. `npm run build` checks the types and writes the fini
 1. A button in `src/phone` sends an action, for example `letIn`.
 2. `src/demo/state.ts` returns the new state.
 3. The phone, the 3D society and the committee table all read that same state, so they change together.
+
+## How the 3D scene stays smooth
+
+`src/society/quality.ts` measures how long frames take. If the device is slow, it steps down one level: lower resolution first, then no reflections and no blur. To see one level on any device, add `?quality=full`, `balanced`, `light` or `smallest` to the address.
+
+| Effect | Where |
+|---|---|
+| Grain in grass, asphalt, walls and paving, and how rough each surface is | `noiseTexture.ts`, `shaders/building.ts` |
+| Evening sky, seen in glass, cars and wet asphalt | `assets/sky.webp`, `skyFrom` in `shaders/common.ts` |
+| Shadows, darker corners, light through leaves | Calculated ahead of time by `model/bake.py` |
+| Reflections on the pool, road and courts | `SceneRenderer.tsx`, `mirrorAt` in `shaders/common.ts` |
+| Beams under the lamps | `LightShafts.tsx` |
+| Blur far from the subject | `shaders/finish.ts`, `keep` in `src/story/chapters.ts` |
+| Final colours | `grade` in `shaders/common.ts` |
 
 ## Changing the 3D model
 

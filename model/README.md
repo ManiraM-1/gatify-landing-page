@@ -7,7 +7,8 @@ These scripts build the society and calculate how light falls on it. The website
 | `society.py` | Where every building, tree, road and lamp stands. Change the design here |
 | `kit.py` | Small helpers for boxes, columns and flat shapes |
 | `movers.py` | The van, car, scooter, gate and players |
-| `bake.py` | Calculates the light with Blender |
+| `sky.py` | Paints the evening sky that lights the society and shows in the glass |
+| `bake.py` | Calculates light, shadows, dark corners and light through leaves with Blender |
 | `pack.py` | Turns the results into images and plain data |
 | `glb.mjs` | Compresses everything into the files the site loads |
 
@@ -17,9 +18,10 @@ You need Python with `bpy`, `numpy` and `pillow`, and in this folder `npm instal
 
 ```
 python movers.py
-python bake.py bake 2048 56 bk base,court,lamp
+python sky.py
+python bake.py bake 2048 96 bk base,court,lamp
 python pack.py
 node glb.mjs ../src/society/assets
 ```
 
-The light step takes about ten minutes. Afterwards copy `raw/scene.json` to `src/society/assets`.
+The light step takes about half an hour. Afterwards copy `raw/scene.json` to `src/society/assets`.
