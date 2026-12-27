@@ -28,5 +28,9 @@ dist-ssr
 *.sln
 *.sw?
 
-# Claude Code local tooling
-.claude/
+
+model/bk
+model/raw
+model/node_modules
+model/package*.json
+model/__pycache__
