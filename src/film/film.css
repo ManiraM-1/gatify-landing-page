@@ -1,0 +1,37 @@
+.story--film {
+  height: 335vh;
+}
+
+.film,
+.film img,
+.film canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.film img,
+.film canvas {
+  object-fit: cover;
+}
+
+.film img + canvas,
+.film canvas ~ img {
+  opacity: 0;
+}
+
+.story--film .stage {
+  background: #0c1540;
+}
+
+.story--film .stage::after {
+  background:
+    linear-gradient(90deg, rgb(8 14 46 / 0.9), rgb(8 14 46 / 0.72) 22%, rgb(8 14 46 / 0.3) 36%, transparent 48%),
+    linear-gradient(rgb(8 14 46 / 0.75), transparent 130px),
+    linear-gradient(0deg, rgb(8 14 46 / 0.7), transparent 120px);
+}
+
+.story--film .scene-label {
+  transition: opacity 0.35s;
+}

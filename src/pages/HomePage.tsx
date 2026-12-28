@@ -9,7 +9,7 @@ import { WaitlistSection } from '../sections/WaitlistSection'
 import { SiteFooter } from '../layout/SiteFooter'
 import { MobileHome } from '../mobile/MobileHome'
 import { useSmallScreen } from '../story/usePreference'
-import { Story } from '../story/Story'
+import { GateStory } from '../film/GateStory'
 import { usePageTitle } from '../layout/usePageTitle'
 
 export function HomePage() {
@@ -23,7 +23,7 @@ export function HomePage() {
       </a>
       <SiteHeader />
       <main id="main">
-        <Story />
+        <GateStory />
         <PassSection />
         <CommitteeSection />
         <TestingSection />

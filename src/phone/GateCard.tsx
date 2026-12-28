@@ -57,8 +57,8 @@ export function GateCard() {
         <>
           <p className="gate-when">Gate 1</p>
           <strong>{inside ? `${visitor.name} reached Tower B` : 'Nobody is waiting'}</strong>
-          <button type="button" className="gate-next" onClick={() => dispatch({ type: 'nextVisitor' })}>
-            Send the next visitor
+          <button type="button" className="gate-next" onClick={() => dispatch({ type: 'startAgain' })}>
+            Play it again
           </button>
         </>
       )}

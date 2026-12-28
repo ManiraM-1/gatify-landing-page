@@ -30,6 +30,7 @@ export type DemoAction =
   | { type: 'letIn' }
   | { type: 'turnAway' }
   | { type: 'nextVisitor' }
+  | { type: 'startAgain' }
   | { type: 'bookCourt'; slot: string }
   | { type: 'cancelCourt' }
   | { type: 'light'; phase: LightPhase }
@@ -84,6 +85,8 @@ export function demoReducer(state: DemoState, action: DemoAction): DemoState {
       return { ...state, gate: 'leaving', register: [gateEntry(state, 'Turned away'), ...state.register] }
     case 'nextVisitor':
       return { ...state, gate: 'arriving', visitor: (state.visitor + 1) % VISITORS.length }
+    case 'startAgain':
+      return { ...state, gate: 'waiting', visitor: 0 }
     case 'bookCourt':
       return { ...state, courtSlot: action.slot }
     case 'cancelCourt':
