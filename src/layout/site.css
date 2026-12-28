@@ -107,7 +107,7 @@
   text-underline-offset: 4px;
 }
 
-@media (max-width: 899px) {
+@media (max-width: 899px), (max-height: 500px) and (pointer: coarse) {
   .header-row {
     width: 100%;
     height: 64px;

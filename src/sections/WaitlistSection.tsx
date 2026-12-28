@@ -1,8 +1,7 @@
 import { useState, type FormEvent } from 'react'
+import { ROLES } from './roles'
 import { waitlistMailLink } from './waitlistMail'
 import './closing.css'
-
-const ROLES = ['Resident', 'Committee member', 'Property manager', 'Developer', 'Investor', 'Just curious']
 
 export function WaitlistSection() {
   const [opened, setOpened] = useState(false)

@@ -7,11 +7,15 @@ import { PassSection } from '../sections/PassSection'
 import { TestingSection } from '../sections/TestingSection'
 import { WaitlistSection } from '../sections/WaitlistSection'
 import { SiteFooter } from '../layout/SiteFooter'
+import { MobileHome } from '../mobile/MobileHome'
+import { useSmallScreen } from '../story/usePreference'
 import { Story } from '../story/Story'
 import { usePageTitle } from '../layout/usePageTitle'
 
 export function HomePage() {
   usePageTitle('Gatify | The app for gated communities')
+  const small = useSmallScreen()
+  if (small) return <MobileHome />
   return (
     <DemoProvider>
       <a className="skip-link" href="#main">
