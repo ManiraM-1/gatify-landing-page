@@ -3,6 +3,7 @@
 }
 
 .film,
+.film-let-in,
 .film img,
 .film canvas {
   position: absolute;
@@ -16,8 +17,9 @@
   object-fit: cover;
 }
 
-.film img + canvas,
-.film canvas ~ img {
+.film > img + canvas,
+.film > canvas ~ img,
+.film-let-in {
   opacity: 0;
 }
 

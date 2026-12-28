@@ -1,6 +1,6 @@
 const KEY_EVERY = 12
 const KEEP = 30
-const CODEC = 'vp09.00.40.08'
+export const CODEC = 'vp09.00.40.08'
 
 async function readBytes(url: string): Promise<ArrayBuffer> {
   if (!url.startsWith('data:')) {
@@ -24,12 +24,21 @@ function splitFrames(buffer: ArrayBuffer): Uint8Array[] {
   return frames
 }
 
+export async function readFrames(url: string): Promise<Uint8Array[]> {
+  return splitFrames(await readBytes(url))
+}
+
 export function canPlayClips(): Promise<boolean> {
   if (typeof VideoDecoder === 'undefined') return Promise.resolve(false)
   return VideoDecoder.isConfigSupported({ codec: CODEC }).then(
     (answer) => answer.supported === true,
     () => false,
   )
+}
+
+export interface Shot {
+  picture: ImageBitmap
+  index: number
 }
 
 export class Clip {
@@ -52,7 +61,7 @@ export class Clip {
   }
 
   static async load(url: string): Promise<Clip> {
-    return new Clip(splitFrames(await readBytes(url)))
+    return new Clip(await readFrames(url))
   }
 
   private async store(frame: VideoFrame) {
@@ -95,7 +104,7 @@ export class Clip {
     }
   }
 
-  at(wanted: number, heading: number): ImageBitmap | null {
+  at(wanted: number, heading: number): Shot | null {
     if (this.closed) return null
     const index = Math.min(this.length - 1, Math.max(0, Math.round(wanted)))
     const group = Math.floor(index / KEY_EVERY)
@@ -110,8 +119,10 @@ export class Clip {
       this.tidy(group)
     }
     for (let away = 0; away < this.length; away++) {
-      const picture = this.pictures.get(index - away) ?? this.pictures.get(index + away)
-      if (picture) return picture
+      for (const near of [index - away, index + away]) {
+        const picture = this.pictures.get(near)
+        if (picture) return { picture, index: near }
+      }
     }
     return null
   }
