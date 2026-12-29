@@ -3,7 +3,7 @@ import { useDemo } from '../demo/DemoContext'
 import { sceneLabel } from '../demo/wording'
 import { LAST, poseAt, project } from './camera'
 import { Glide } from './glide'
-import { canDecode, readFrames } from './ivf'
+import { canDecode } from './ivf'
 import { useReadout } from './readout'
 import { Reel } from './reel'
 
@@ -56,7 +56,9 @@ export function GateFilm({ progress, running, still, toGate }: Props) {
   const moving = useRef<HTMLCanvasElement>(null)
   const label = useRef<HTMLDivElement>(null)
   const films = useRef<Films | null>(null)
+  const able = useRef(!still)
   const [live, setLive] = useState(false)
+  const [attempt, setAttempt] = useState(0)
   const phase = useRef(state.gate)
   phase.current = state.gate
   const text = sceneLabel(0, state)
@@ -65,27 +67,43 @@ export function GateFilm({ progress, running, still, toGate }: Props) {
   useEffect(() => {
     if (still) return
     let open = true
+    const box = canvas.current!
+    const watcher = new ResizeObserver(([entry]) => {
+      const exact = entry.devicePixelContentBoxSize?.[0]
+      const width = exact?.inlineSize ?? Math.round(entry.contentRect.width * window.devicePixelRatio)
+      const height = exact?.blockSize ?? Math.round(entry.contentRect.height * window.devicePixelRatio)
+      if (width > 0 && height > 0) films.current?.glide.fit(width, height)
+    })
+    const again = () => setAttempt((count) => count + 1)
+    box.addEventListener('webglcontextrestored', again)
+    able.current = true
     canDecode()
-      .then(async (able) => {
-        if (!able || !open) return
-        const [colours, distances] = await Promise.all([readFrames(GLIDE), readFrames(DEPTH)])
+      .then(async (yes) => {
         if (!open) return
-        const glide = new Glide(canvas.current!, colours, distances)
+        able.current = yes
+        if (!yes) return
+        const glide = new Glide(box, GLIDE, DEPTH)
         films.current = { glide }
+        watcher.observe(box)
         setLive(true)
         const [letIn, shape] = await Promise.all([Reel.load(LET_IN), loadPicture(LET_IN_SHAPE)])
-        if (open) films.current = { glide, letIn, shape }
-        else letIn.close()
+        if (!open) return letIn.close()
+        letIn.play(0)
+        films.current = { glide, letIn, shape }
       })
-      .catch(() => undefined)
+      .catch(() => {
+        if (open && !films.current) able.current = false
+      })
     return () => {
       open = false
+      watcher.disconnect()
+      box.removeEventListener('webglcontextrestored', again)
       films.current?.glide.close()
       films.current?.letIn?.close()
       films.current = null
       setLive(false)
     }
-  }, [still])
+  }, [attempt, still])
 
   useEffect(() => {
     if (state.gate === 'entering' || state.gate === 'leaving') toGate()
@@ -95,7 +113,6 @@ export function GateFilm({ progress, running, still, toGate }: Props) {
     if (!running) return
     const layer = moving.current!.getContext('2d')!
     let shown = progress.current
-    let heading = 1
     let wasScrolling = false
     let clock = 0
     let cover = 0
@@ -141,9 +158,11 @@ export function GateFilm({ progress, running, still, toGate }: Props) {
         gaps.length = 0
       }
       last = now
-      const wanted = progress.current
+      const glide = films.current?.glide
+      const reach = glide ? glide.reach / LAST : 0
+      const following = !still && able.current && !glide?.broken && shown <= reach
+      const wanted = following ? Math.min(progress.current, reach) : progress.current
       const gap = wanted - shown
-      if (Math.abs(gap) > STEP) heading = Math.sign(gap)
       shown = still ? Math.round(wanted) : Math.abs(gap) < STEP ? wanted : shown + gap * (1 - Math.exp(-delta * 9))
 
       const arrived = shown > AT_GATE
@@ -155,7 +174,6 @@ export function GateFilm({ progress, running, still, toGate }: Props) {
       if (opening && arrived) clock = Math.min(clock + delta, seconds || 9)
       if (phase.current === 'waiting' || phase.current === 'arriving') clock = 0
 
-      const glide = films.current?.glide
       const frame = letIn && opening && clock > 0 ? Math.min(letIn.length - 1, Math.floor(clock * LET_IN_FPS)) : -1
       if (letIn && frame >= 0) {
         drawMoving(letIn, films.current!.shape!, frame)
@@ -163,19 +181,17 @@ export function GateFilm({ progress, running, still, toGate }: Props) {
         layer.clearRect(0, 0, WIDTH, HEIGHT)
         layered = -1
       }
-      if (letIn && arrived && phase.current === 'waiting') letIn.play(0)
 
       const covering = arrived && (past || (opening && clock > 0 && (!letIn || layered >= 0)))
       const cut = covering && opening && layered >= 0
       cover = cut ? 1 : cover + ((covering ? 1 : 0) - cover) * (1 - Math.exp(-delta * 14))
 
       const scrolling = Math.abs(gap) >= STEP
-      const drawn = glide && !still ? glide.tick(shown * LAST, heading, scrolling) : null
-      if (glide && scrolling && wasScrolling) glide.pace(spent, refresh)
-      note({ now, spent, moving: scrolling && wasScrolling, position: shown * LAST, drawn, letIn: opening ? layered : -1, refresh, glide })
+      const hidden = cover === 1 && arrived
+      const ready = glide !== undefined && (hidden ? glide.reach > 0 : glide.tick(shown * LAST))
+      note({ now, spent, moving: scrolling && wasScrolling, position: shown * LAST, ready, letIn: opening ? layered : -1, refresh, glide })
       wasScrolling = scrolling
 
-      const ready = drawn !== null
       alive = ready ? Math.min(1, alive + delta * 5) : 0
       canvas.current!.style.opacity = String(alive)
       if (ready) {

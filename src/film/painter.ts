@@ -1,4 +1,4 @@
-import { nearest, poseAt, shiftBetween, type Shift } from './camera'
+import { KEYS, poseAt, shiftFrom, type Shift } from './camera'
 
 const VERTEX = `#version 300 es
 out vec2 at;
@@ -8,137 +8,211 @@ void main() {
   gl_Position = vec4(corner * 2.0 - 1.0, 0.0, 1.0);
 }`
 
-const COPY = `#version 300 es
+const SPLIT = `#version 300 es
 precision highp float;
 uniform sampler2D source;
+uniform int want;
 in vec2 at;
-out vec4 colour;
+out vec4 value;
 void main() {
-  colour = texture(source, vec2(at.x, 1.0 - at.y));
+  vec3 c = texture(source, vec2(at.x, 1.0 - at.y)).rgb;
+  float y = dot(c, vec3(0.2126, 0.7152, 0.0722));
+  if (want == 0) value = vec4((16.0 + 219.0 * y) / 255.0);
+  else value = vec4((128.0 + 224.0 * vec2((c.b - y) / 1.8556, (c.r - y) / 1.5748)) / 255.0, 0.0, 1.0);
 }`
 
-const LAYERS = `#version 300 es
+const PAIR = `#version 300 es
 precision highp float;
-uniform sampler2D light, blue, red;
-uniform bool paired, grey;
+uniform sampler2D blue, red;
 in vec2 at;
-out vec4 colour;
+out vec4 value;
 void main() {
   vec2 p = vec2(at.x, 1.0 - at.y);
-  float y = (texture(light, p).r * 255.0 - 16.0) / 219.0;
-  if (grey) {
-    colour = vec4(vec3(y), 1.0);
-    return;
+  value = vec4(texture(blue, p).r, texture(red, p).r, 0.0, 1.0);
+}`
+
+const BOUNDS = `#version 300 es
+precision highp float;
+uniform sampler2D depth;
+in vec2 at;
+out vec4 value;
+const ivec2 TILE = ivec2(8, 9);
+void main() {
+  ivec2 tile = ivec2(gl_FragCoord.xy);
+  ivec2 from = max((tile - 2) * TILE, ivec2(0));
+  ivec2 to = min((tile + 3) * TILE, textureSize(depth, 0));
+  vec2 range = vec2(0.0, 1.0);
+  for (int y = from.y; y < to.y; y++) {
+    for (int x = from.x; x < to.x; x++) {
+      float s = texelFetch(depth, ivec2(x, y), 0).r;
+      range = vec2(max(range.x, s), min(range.y, s));
+    }
   }
-  vec4 first = texture(blue, p);
-  vec2 c = (vec2(first.r, paired ? first.g : texture(red, p).r) * 255.0 - 128.0) / 224.0;
-  colour = vec4(y + 1.5748 * c.y, y - 0.1873 * c.x - 0.4681 * c.y, y + 1.8556 * c.x, 1.0);
+  value = vec4(range, 0.0, 1.0);
 }`
 
 const MOVE = `#version 300 es
 precision highp float;
-uniform sampler2D before, after, beforeDepth, afterDepth;
+uniform sampler2D beforeLight, beforeTint, beforeDepth, beforeBounds, afterLight, afterTint, afterDepth, afterBounds;
 uniform mat3 beforePlane, afterPlane;
 uniform vec3 beforeMove, afterMove;
 uniform float part, ratio;
-uniform bool crisp;
+uniform vec4 view;
 in vec2 at;
 out vec4 colour;
+vec2 aim;
 
-const float EDGE = 0.62;
+const float EDGE = 0.95;
 const vec2 SIZE = vec2(1920.0, 1080.0);
+const vec2 CELLS = vec2(960.0, 540.0);
+const float STEPS = 24.0;
 
-vec3 trace(sampler2D depth, mat3 plane, vec3 move, out float nearness) {
-  vec2 p = at;
-  vec2 off = vec2(0.0);
-  float s = 0.0;
-  float w = 1.0;
-  for (int i = 0; i < 4; i++) {
-    s = textureLod(depth, p, 0.0).r;
-    vec3 q = plane * vec3(p, 1.0) + move * s;
-    w = q.z;
-    off = q.xy / w - at;
-    p -= off;
-  }
-  nearness = s / w;
-  float miss = length(off * SIZE);
-  vec2 rim = step(vec2(0.0), p) * step(p, vec2(1.0));
-  return vec3(p, rim.x * rim.y * (1.0 - smoothstep(0.6, 3.0, miss)));
+vec2 spread(vec2 stored) {
+  return clamp((stored * 255.0 - 16.0) / 219.0, 0.0, 1.0);
 }
 
-vec3 pick(sampler2D picture, vec2 p) {
-  if (!crisp) return textureLod(picture, p, 0.0).rgb;
-  vec2 size = vec2(textureSize(picture, 0));
-  vec2 spot = p * size;
+float cell(sampler2D depth, vec2 p) {
+  return spread(texelFetch(depth, ivec2(clamp(p, vec2(0.0), vec2(0.99999)) * CELLS), 0).rr).x;
+}
+
+vec4 find(sampler2D depth, sampler2D bounds, mat3 plane, vec3 move) {
+  vec3 base = plane * vec3(aim, 1.0);
+  vec3 q = base + move * spread(textureLod(depth, aim, 0.0).rr).x;
+  vec2 range = spread(textureLod(bounds, q.xy / q.z, 0.0).rg) * q.z;
+  float close = range.x * 1.01 + 0.004;
+  float far = max(range.y * 0.99 - 0.004, 0.0);
+  vec3 first = base + move * close;
+  vec3 last = base + move * far;
+  float steps = clamp(ceil(length((first.xy / first.z - last.xy / last.z) * CELLS)), 1.0, STEPS);
+  float stride = (close - far) / steps;
+  float slack = stride * 1.5 + 0.008;
+  float s = far;
+  float trust = 0.02;
+  for (float i = 1.0; i <= steps; i += 1.0) {
+    float guess = close - stride * i;
+    q = base + move * guess;
+    float gap = cell(depth, q.xy / q.z) - guess / q.z;
+    if (gap >= -0.002 && gap < stride * 1.5 / q.z + 0.008) {
+      s = guess;
+      trust = 1.0;
+      break;
+    }
+  }
+  for (int i = 0; i < 2; i++) {
+    q = base + move * s;
+    float seen = spread(textureLod(depth, q.xy / q.z, 0.0).rr).x * q.z;
+    if (abs(seen - s) < slack) s = seen;
+  }
+  q = base + move * s;
+  vec2 p = q.xy / q.z;
+  float here = s / q.z;
+  vec2 corner = (floor(p * CELLS - 0.5) + 0.5) / CELLS;
+  vec2 next = 1.0 / CELLS;
+  float front = max(
+    max(cell(depth, corner), cell(depth, corner + vec2(next.x, 0.0))),
+    max(cell(depth, corner + vec2(0.0, next.y)), cell(depth, corner + next))
+  );
+  trust *= 1.0 - 0.9 * smoothstep(0.01, 0.03, abs(cell(depth, p) - here));
+  trust *= 1.0 - 0.97 * smoothstep(0.03, 0.1, (front - here) / max(front, 0.004));
+  vec2 rim = step(vec2(0.0), p) * step(p, vec2(1.0));
+  return vec4(p, trust * rim.x * rim.y, s);
+}
+
+vec3 pick(sampler2D light, sampler2D tint, vec2 p) {
+  vec2 spot = p * SIZE;
   vec2 base = floor(spot - 0.5) + 0.5;
   vec2 f = spot - base;
   vec2 g = 1.0 - f;
-  float k = 0.5 + EDGE * pow(1.0 - abs(2.0 * part - 1.0), 0.45);
+  float k = EDGE + 0.12 * (1.0 - abs(2.0 * part - 1.0));
   vec2 w0 = -k * f * g * g;
   vec2 w1 = 1.0 + f * f * ((2.0 - k) * f + k - 3.0);
   vec2 w2 = 1.0 + g * g * ((2.0 - k) * g + k - 3.0);
   vec2 w3 = -k * g * f * f;
   vec2 w12 = w1 + w2;
-  vec2 p0 = (base - 1.0) / size;
-  vec2 p3 = (base + 2.0) / size;
-  vec2 p12 = (base + w2 / w12) / size;
-  vec4 sum = vec4(textureLod(picture, vec2(p12.x, p0.y), 0.0).rgb, 1.0) * (w12.x * w0.y);
-  sum += vec4(textureLod(picture, vec2(p0.x, p12.y), 0.0).rgb, 1.0) * (w0.x * w12.y);
-  sum += vec4(textureLod(picture, p12, 0.0).rgb, 1.0) * (w12.x * w12.y);
-  sum += vec4(textureLod(picture, vec2(p3.x, p12.y), 0.0).rgb, 1.0) * (w3.x * w12.y);
-  sum += vec4(textureLod(picture, vec2(p12.x, p3.y), 0.0).rgb, 1.0) * (w12.x * w3.y);
-  return clamp(sum.rgb / sum.a, 0.0, 1.0);
+  vec2 p0 = (base - 1.0) / SIZE;
+  vec2 p3 = (base + 2.0) / SIZE;
+  vec2 p12 = (base + w2 / w12) / SIZE;
+  vec2 sum = vec2(textureLod(light, vec2(p12.x, p0.y), 0.0).r, 1.0) * (w12.x * w0.y);
+  sum += vec2(textureLod(light, vec2(p0.x, p12.y), 0.0).r, 1.0) * (w0.x * w12.y);
+  sum += vec2(textureLod(light, p12, 0.0).r, 1.0) * (w12.x * w12.y);
+  sum += vec2(textureLod(light, vec2(p3.x, p12.y), 0.0).r, 1.0) * (w3.x * w12.y);
+  sum += vec2(textureLod(light, vec2(p12.x, p3.y), 0.0).r, 1.0) * (w12.x * w3.y);
+  return vec3(sum.x / sum.y, textureLod(tint, p, 0.0).rg);
 }
 
 void main() {
-  float nearA, nearB;
-  vec3 a = trace(beforeDepth, beforePlane, beforeMove, nearA);
-  vec3 b = trace(afterDepth, afterPlane, afterMove, nearB);
-  nearB *= ratio;
+  aim = view.xy + at * view.zw;
+  vec4 a = find(beforeDepth, beforeBounds, beforePlane, beforeMove);
+  vec4 b = find(afterDepth, afterBounds, afterPlane, afterMove);
+  float nearA = a.w;
+  float nearB = b.w * ratio;
   float gap = (nearA - nearB) / max(max(nearA, nearB), 0.01);
-  float wa = (1.0 - part) * (0.004 + a.z) * mix(1.0, 0.06, smoothstep(0.04, 0.12, -gap));
-  float wb = part * (0.004 + b.z) * mix(1.0, 0.06, smoothstep(0.04, 0.12, gap));
+  float wa = (1.0 - part) * (0.004 + a.z) * (1.0 - 0.94 * smoothstep(0.04, 0.12, -gap));
+  float wb = part * (0.004 + b.z) * (1.0 - 0.94 * smoothstep(0.04, 0.12, gap));
   float share = wb / max(wa + wb, 1e-6);
-  if (share < 0.002) colour = vec4(pick(before, a.xy), 1.0);
-  else if (share > 0.998) colour = vec4(pick(after, b.xy), 1.0);
-  else colour = vec4(mix(pick(before, a.xy), pick(after, b.xy), share), 1.0);
+  vec3 seen;
+  if (share < 0.002) seen = pick(beforeLight, beforeTint, a.xy);
+  else if (share > 0.998) seen = pick(afterLight, afterTint, b.xy);
+  else seen = mix(pick(beforeLight, beforeTint, a.xy), pick(afterLight, afterTint, b.xy), share);
+  float y = (seen.x * 255.0 - 16.0) / 219.0;
+  vec2 c = (seen.yz * 255.0 - 128.0) / 224.0;
+  colour = vec4(y + 1.5748 * c.y, y - 0.1873 * c.x - 0.4681 * c.y, y + 1.8556 * c.x, 1.0);
 }`
 
-export interface Held {
+const WIDTH = 1920
+const HEIGHT = 1080
+
+type Program = { program: WebGLProgram; spot: (name: string) => WebGLUniformLocation | null }
+
+interface Plane {
+  texture: WebGLTexture
+  width: number
+  height: number
+  bytes: number
+}
+
+export interface Unpacked {
   index: number
+  width: number
+  height: number
   frame?: VideoFrame
   bytes?: Uint8Array
   layout?: PlaneLayout[]
   paired?: boolean
-  width: number
-  height: number
 }
 
-export interface Layer {
-  index: number
-  picture: WebGLTexture
+export interface Depth {
+  cells: Plane
+  bounds: Plane
 }
 
-type Program = { program: WebGLProgram; spot: (name: string) => WebGLUniformLocation | null }
+export interface Picture {
+  light: Plane
+  tint: Plane
+}
 
 export class Painter {
   readonly chip: string
-  private readonly copy: Program
-  private readonly layers: Program
-  private readonly planes = new Map<string, WebGLTexture>()
-  private readonly bins: Uint8Array[] = []
-  private raw = false
+  uploads = 0
+  held = 0
+  private view = [0, 0, 1, 1]
+  private readonly split: Program
+  private readonly pair: Program
+  private readonly edges: Program
   private readonly move: Program
   private readonly frame: WebGLFramebuffer
   private readonly bare: WebGLVertexArrayObject
-  private rough: { texture: WebGLTexture; width: number; height: number } | null = null
+  private readonly spare = new Map<string, Plane>()
+  private whole: WebGLTexture | null = null
 
   constructor(private readonly gl: WebGL2RenderingContext) {
-    this.copy = this.build(COPY)
-    this.layers = this.build(LAYERS)
+    this.split = this.build(SPLIT)
+    this.pair = this.build(PAIR)
+    this.edges = this.build(BOUNDS)
     this.move = this.build(MOVE)
     this.frame = gl.createFramebuffer()!
     this.bare = gl.createVertexArray()!
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1)
     const info = gl.getExtension('WEBGL_debug_renderer_info')
     this.chip = String(info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : 'unknown')
   }
@@ -164,176 +238,181 @@ export class Painter {
     }
   }
 
-  texture(width: number, height: number, grey = false, pair = false): WebGLTexture {
+  private smooth() {
     const gl = this.gl
-    const texture = gl.createTexture()!
-    gl.bindTexture(gl.TEXTURE_2D, texture)
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
-    if (pair) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG8, width, height, 0, gl.RG, gl.UNSIGNED_BYTE, null)
-    else if (grey) gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, width, height, 0, gl.RED, gl.UNSIGNED_BYTE, null)
-    else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null)
-    return texture
   }
 
-  get loading() {
-    return this.raw ? 'layers' : 'direct'
-  }
-
-  private canUnpack(frame: VideoFrame) {
-    return (frame.format === 'I420' || frame.format === 'NV12') && frame.colorSpace.fullRange !== true
-  }
-
-  async hold(frame: VideoFrame, raw = this.raw): Promise<Held> {
-    const { width, height } = frame.visibleRect!
-    const held: Held = { index: frame.timestamp, width, height }
-    if (!raw || !this.canUnpack(frame)) return { ...held, frame }
-    const size = frame.allocationSize()
-    const spare = this.bins.findIndex((bin) => bin.length === size)
-    const bytes = spare < 0 ? new Uint8Array(size) : this.bins.splice(spare, 1)[0]
-    const layout = await frame.copyTo(bytes)
-    const paired = frame.format === 'NV12'
-    frame.close()
-    return { ...held, bytes, layout, paired }
-  }
-
-  release(held: Held) {
-    held.frame?.close()
-    if (held.bytes && this.bins.length < 16) this.bins.push(held.bytes)
-    held.frame = undefined
-    held.bytes = undefined
-  }
-
-  private plane(slot: number, held: Held, i: number, width: number, height: number, pair: boolean) {
+  private plane(width: number, height: number, channels: 1 | 2): Plane {
     const gl = this.gl
-    const name = `${i}|${width}|${pair}`
-    gl.activeTexture(gl.TEXTURE0 + slot)
-    const known = this.planes.get(name)
-    if (known) gl.bindTexture(gl.TEXTURE_2D, known)
-    else this.planes.set(name, this.texture(width, height, true, pair))
-    const { offset, stride } = held.layout![i]
-    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1)
-    gl.pixelStorei(gl.UNPACK_ROW_LENGTH, pair ? stride / 2 : stride)
-    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, width, height, pair ? gl.RG : gl.RED, gl.UNSIGNED_BYTE, held.bytes!, offset)
-    gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0)
-  }
-
-  fill(texture: WebGLTexture, held: Held, grey = false) {
-    const gl = this.gl
-    if (held.frame) {
-      gl.activeTexture(gl.TEXTURE0)
-      gl.bindTexture(gl.TEXTURE_2D, texture)
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, held.frame)
-      return
-    }
-    const { width, height, paired } = held
-    this.plane(0, held, 0, width, height, false)
-    const light = this.planes.get(`0|${width}|false`)!
-    for (const unit of [gl.TEXTURE1, gl.TEXTURE2]) {
-      gl.activeTexture(unit)
-      gl.bindTexture(gl.TEXTURE_2D, light)
-    }
-    if (!grey) {
-      this.plane(1, held, 1, width / 2, height / 2, paired!)
-      if (!paired) this.plane(2, held, 2, width / 2, height / 2, false)
-    }
-    this.target(texture, width, height)
-    const { program, spot } = this.layers
-    gl.useProgram(program)
-    gl.bindVertexArray(this.bare)
-    gl.uniform1i(spot('light'), 0)
-    gl.uniform1i(spot('blue'), 1)
-    gl.uniform1i(spot('red'), 2)
-    gl.uniform1i(spot('paired'), paired ? 1 : 0)
-    gl.uniform1i(spot('grey'), grey ? 1 : 0)
-    gl.drawArrays(gl.TRIANGLES, 0, 3)
-  }
-
-  async pickLoading(frame: VideoFrame, texture: WebGLTexture) {
-    if (!this.canUnpack(frame)) return
-    const spent = [Infinity, Infinity]
-    for (let turn = 0; turn < 6; turn++) {
-      const raw = turn % 2 === 1
-      const copy = frame.clone()
-      const begun = performance.now()
-      const held = await this.hold(copy, raw)
-      this.fill(texture, held)
-      this.settle(texture)
-      spent[turn % 2] = Math.min(spent[turn % 2], performance.now() - begun)
-      this.release(held)
-    }
-    this.raw = spent[1] < spent[0]
-  }
-
-  private settle(texture: WebGLTexture) {
-    const gl = this.gl
-    this.target(texture, 1, 1)
-    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4))
-  }
-
-  shrink(from: WebGLTexture, to: WebGLTexture, width: number, height: number) {
-    this.target(to, width, height)
-    this.stamp(from)
-  }
-
-  drop(texture: WebGLTexture) {
-    this.gl.deleteTexture(texture)
-  }
-
-  private target(texture: WebGLTexture | null, width: number, height: number) {
-    const gl = this.gl
-    gl.bindFramebuffer(gl.FRAMEBUFFER, texture ? this.frame : null)
-    if (texture) gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0)
-    gl.viewport(0, 0, width, height)
-  }
-
-  private stamp(texture: WebGLTexture) {
-    const gl = this.gl
-    gl.useProgram(this.copy.program)
-    gl.bindVertexArray(this.bare)
+    const texture = gl.createTexture()!
     gl.activeTexture(gl.TEXTURE0)
     gl.bindTexture(gl.TEXTURE_2D, texture)
-    gl.uniform1i(this.copy.spot('source'), 0)
+    gl.texStorage2D(gl.TEXTURE_2D, 1, channels === 2 ? gl.RG8 : gl.R8, width, height)
+    this.smooth()
+    const bytes = width * height * channels
+    this.held += bytes
+    return { texture, width, height, bytes }
+  }
+
+  private bench(name: string, width: number, height: number): Plane {
+    const known = this.spare.get(name)
+    if (known) return known
+    const plane = this.plane(width, height, 1)
+    this.spare.set(name, plane)
+    return plane
+  }
+
+  drop({ texture, bytes }: Plane) {
+    this.gl.deleteTexture(texture)
+    this.held -= bytes
+  }
+
+  tidy() {
+    this.spare.forEach((plane) => this.drop(plane))
+    this.spare.clear()
+    if (this.whole) this.gl.deleteTexture(this.whole)
+    this.whole = null
+  }
+
+  async unpack(frame: VideoFrame): Promise<Unpacked> {
+    const { width, height } = frame.visibleRect!
+    const known = { index: frame.timestamp, width, height }
+    const readable = (frame.format === 'I420' || frame.format === 'NV12') && frame.colorSpace.fullRange !== true
+    if (!readable) return { ...known, frame }
+    try {
+      const bytes = new Uint8Array(frame.allocationSize())
+      const layout = await frame.copyTo(bytes)
+      const paired = frame.format === 'NV12'
+      frame.close()
+      return { ...known, bytes, layout, paired }
+    } catch {
+      return { ...known, frame }
+    }
+  }
+
+  private send(plane: Plane, { bytes, layout }: Unpacked, i: number, channels: 1 | 2) {
+    const gl = this.gl
+    const { offset, stride } = layout![i]
+    gl.activeTexture(gl.TEXTURE0)
+    gl.bindTexture(gl.TEXTURE_2D, plane.texture)
+    gl.pixelStorei(gl.UNPACK_ROW_LENGTH, stride / channels)
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, plane.width, plane.height, channels === 2 ? gl.RG : gl.RED, gl.UNSIGNED_BYTE, bytes!, offset)
+    gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0)
+    this.uploads += 1
+  }
+
+  private sendWhole(frame: VideoFrame) {
+    const gl = this.gl
+    gl.activeTexture(gl.TEXTURE0)
+    if (!this.whole) {
+      this.whole = gl.createTexture()!
+      gl.bindTexture(gl.TEXTURE_2D, this.whole)
+      this.smooth()
+    } else gl.bindTexture(gl.TEXTURE_2D, this.whole)
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, frame)
+    this.uploads += 1
+  }
+
+  private into(plane: Plane | null, { program }: Program, textures: WebGLTexture[]) {
+    const gl = this.gl
+    textures.forEach((texture, i) => {
+      gl.activeTexture(gl.TEXTURE0 + i)
+      gl.bindTexture(gl.TEXTURE_2D, texture)
+    })
+    gl.bindFramebuffer(gl.FRAMEBUFFER, plane ? this.frame : null)
+    if (plane) gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, plane.texture, 0)
+    gl.viewport(0, 0, plane?.width ?? gl.canvas.width, plane?.height ?? gl.canvas.height)
+    gl.useProgram(program)
+    gl.bindVertexArray(this.bare)
+  }
+
+  private derive(plane: Plane, want: number) {
+    const gl = this.gl
+    this.into(plane, this.split, [this.whole!])
+    gl.uniform1i(this.split.spot('source'), 0)
+    gl.uniform1i(this.split.spot('want'), want)
     gl.drawArrays(gl.TRIANGLES, 0, 3)
   }
 
-  draw(position: number, before: Layer, after: Layer, depths: WebGLTexture[], detail: number) {
+  keepPicture(unpacked: Unpacked): Picture {
     const gl = this.gl
-    const { width, height } = gl.canvas
-    const w = Math.round(width * detail)
-    const h = Math.round(height * detail)
-    if (detail < 1 && this.rough?.width !== w) {
-      if (this.rough) this.drop(this.rough.texture)
-      this.rough = { texture: this.texture(w, h), width: w, height: h }
+    const { width, height, frame, paired } = unpacked
+    const light = this.plane(width, height, 1)
+    const tint = this.plane(width / 2, height / 2, 2)
+    if (frame) {
+      this.sendWhole(frame)
+      frame.close()
+      this.derive(light, 0)
+      this.derive(tint, 1)
+      return { light, tint }
     }
-    this.target(detail < 1 ? this.rough!.texture : null, w, h)
-    const { program, spot } = this.move
-    gl.useProgram(program)
-    gl.bindVertexArray(this.bare)
+    this.send(light, unpacked, 0, 1)
+    if (paired) this.send(tint, unpacked, 1, 2)
+    else {
+      const blue = this.bench('blue', width / 2, height / 2)
+      const red = this.bench('red', width / 2, height / 2)
+      this.send(blue, unpacked, 1, 1)
+      this.send(red, unpacked, 2, 1)
+      this.into(tint, this.pair, [blue.texture, red.texture])
+      gl.uniform1i(this.pair.spot('blue'), 0)
+      gl.uniform1i(this.pair.spot('red'), 1)
+      gl.drawArrays(gl.TRIANGLES, 0, 3)
+    }
+    return { light, tint }
+  }
+
+  keepDepth(unpacked: Unpacked): Depth {
+    const gl = this.gl
+    const cells = this.plane(unpacked.width, unpacked.height, 1)
+    if (unpacked.frame) {
+      this.sendWhole(unpacked.frame)
+      unpacked.frame.close()
+      this.derive(cells, 0)
+    } else this.send(cells, unpacked, 0, 1)
+    const bounds = this.plane(unpacked.width / 8, unpacked.height / 9, 2)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST)
+    this.into(bounds, this.edges, [cells.texture])
+    gl.uniform1i(this.edges.spot('depth'), 0)
+    gl.drawArrays(gl.TRIANGLES, 0, 3)
+    return { cells, bounds }
+  }
+
+  fit(width: number, height: number) {
+    const canvas = this.gl.canvas
+    const scale = Math.max(width / WIDTH, height / HEIGHT)
+    const wide = Math.min(WIDTH, Math.round(width / scale))
+    const high = Math.min(HEIGHT, Math.round(height / scale))
+    if (canvas.width !== wide) canvas.width = wide
+    if (canvas.height !== high) canvas.height = high
+    this.view = [Math.floor((WIDTH - wide) / 2) / WIDTH, Math.floor((HEIGHT - high) / 2) / HEIGHT, wide / WIDTH, high / HEIGHT]
+  }
+
+  draw(position: number, pictures: Picture[], depths: Depth[], before: number) {
+    const gl = this.gl
+    const after = Math.min(before + 1, KEYS.length - 1)
+    const from = KEYS[before]
+    const to = KEYS[after]
     const pose = poseAt(position)
-    const sides: [string, Layer, Shift][] = [
-      ['before', before, shiftBetween(before.index, pose)],
-      ['after', after, shiftBetween(after.index, pose)],
-    ]
-    sides.forEach(([name, layer, shift], i) => {
-      gl.activeTexture(gl.TEXTURE0 + i * 2)
-      gl.bindTexture(gl.TEXTURE_2D, layer.picture)
-      gl.uniform1i(spot(name), i * 2)
-      gl.activeTexture(gl.TEXTURE1 + i * 2)
-      gl.bindTexture(gl.TEXTURE_2D, depths[layer.index])
-      gl.uniform1i(spot(`${name}Depth`), i * 2 + 1)
+    const { spot } = this.move
+    const sides = [before, after].flatMap((key) => [pictures[key].light.texture, pictures[key].tint.texture, depths[key].cells.texture, depths[key].bounds.texture])
+    this.into(null, this.move, sides)
+    const shifts: [string, Shift][] = [['before', shiftFrom(pose, from)], ['after', shiftFrom(pose, to)]]
+    shifts.forEach(([name, shift], i) => {
+      gl.uniform1i(spot(`${name}Light`), i * 4)
+      gl.uniform1i(spot(`${name}Tint`), i * 4 + 1)
+      gl.uniform1i(spot(`${name}Depth`), i * 4 + 2)
+      gl.uniform1i(spot(`${name}Bounds`), i * 4 + 3)
       gl.uniformMatrix3fv(spot(`${name}Plane`), false, shift.plane)
       gl.uniform3fv(spot(`${name}Move`), shift.depth)
     })
-    gl.uniform1f(spot('part'), after.index === before.index ? 0 : (position - before.index) / (after.index - before.index))
-    gl.uniform1f(spot('ratio'), nearest(before.index) / nearest(after.index))
-    gl.uniform1i(spot('crisp'), detail < 1 ? 0 : 1)
+    gl.uniform1f(spot('part'), after === before ? 0 : (position - from.at) / (to.at - from.at))
+    gl.uniform4f(spot('view'), this.view[0], this.view[1], this.view[2], this.view[3])
+    gl.uniform1f(spot('ratio'), from.near / to.near)
     gl.drawArrays(gl.TRIANGLES, 0, 3)
-    if (detail < 1) {
-      this.target(null, width, height)
-      this.stamp(this.rough!.texture)
-    }
   }
 }

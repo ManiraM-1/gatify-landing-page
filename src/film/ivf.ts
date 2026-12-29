@@ -1,31 +1,54 @@
 export const CODEC = 'vp09.00.40.08'
 
-async function readBytes(url: string): Promise<ArrayBuffer> {
-  if (!url.startsWith('data:')) {
-    const reply = await fetch(url)
-    if (!reply.ok) throw new Error(`Could not load ${url}`)
-    return reply.arrayBuffer()
-  }
+const HEADER = 32
+const LABEL = 12
+
+function fromText(url: string): Uint8Array {
   const text = atob(url.slice(url.indexOf(',') + 1))
   const bytes = new Uint8Array(text.length)
   for (let i = 0; i < text.length; i++) bytes[i] = text.charCodeAt(i)
-  return bytes.buffer
+  return bytes
 }
 
-function splitFrames(buffer: ArrayBuffer): Uint8Array[] {
-  const view = new DataView(buffer)
-  const frames: Uint8Array[] = []
-  let at = view.getUint16(6, true)
-  while (at < buffer.byteLength) {
-    const size = view.getUint32(at, true)
-    frames.push(new Uint8Array(buffer, at + 12, size))
-    at += 12 + size
+async function* pieces(url: string): AsyncGenerator<Uint8Array> {
+  if (url.startsWith('data:')) return yield fromText(url)
+  const reply = await fetch(url)
+  if (!reply.ok || !reply.body) throw new Error(`Could not load ${url}`)
+  const reader = reply.body.getReader()
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) return
+    yield value
   }
-  return frames
+}
+
+export async function streamFrames(url: string, take: (frame: Uint8Array) => void): Promise<void> {
+  let kept = new Uint8Array(0)
+  let started = false
+  for await (const piece of pieces(url)) {
+    const bytes = new Uint8Array(kept.length + piece.length)
+    bytes.set(kept)
+    bytes.set(piece, kept.length)
+    const view = new DataView(bytes.buffer)
+    let at = 0
+    if (!started && bytes.length >= HEADER) {
+      started = true
+      at = HEADER
+    }
+    while (started && at + LABEL <= bytes.length) {
+      const end = at + LABEL + view.getUint32(at, true)
+      if (end > bytes.length) break
+      take(bytes.slice(at + LABEL, end))
+      at = end
+    }
+    kept = bytes.slice(at)
+  }
 }
 
 export async function readFrames(url: string): Promise<Uint8Array[]> {
-  return splitFrames(await readBytes(url))
+  const frames: Uint8Array[] = []
+  await streamFrames(url, (frame) => frames.push(frame))
+  return frames
 }
 
 export function canDecode(): Promise<boolean> {

@@ -1,18 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { Drawn, Glide } from './glide'
+import type { Glide, Work } from './glide'
 
 interface Note {
   now: number
   spent: number
   moving: boolean
   position: number
-  drawn: Drawn | null
+  ready: boolean
   letIn: number
   refresh: number
   glide?: Glide
 }
 
-const blank = () => ({ moved: 0, late: 0, held: 0, light: 0, pause: 0, travel: 0, change: 0, step: 0, at: 0, letIn: -1, letInAt: 0, letInGap: 0, refresh: 0, chip: 'none', detail: 1 })
+const blank = () => ({ moved: 0, late: 0, held: 0, pause: 0, travel: 0, change: 0, step: 0, at: 0, letIn: -1, letInAt: 0, letInGap: 0, refresh: 0, chip: 'none', work: null as Work | null, decodes: 0, uploads: 0 })
 
 export function useReadout() {
   const [shown, setShown] = useState(() => window.location.hash === '#readout')
@@ -43,8 +43,8 @@ export function useReadout() {
         `Late refreshes: ${share(s.late)}`,
         `Longest pause while moving: ${Math.round(s.pause)} ms`,
         `Unevenness of the steps: ${((100 * s.change) / Math.max(1e-6, s.travel)).toFixed(0)}%`,
-        `Lighter pictures used: ${share(s.light)}`,
-        `Detail while moving: ${Math.round(s.detail * 100)}%`,
+        `Pictures loaded: ${Math.round((s.work?.loaded ?? 0) * 100)}% in ${(s.work?.seconds ?? 0).toFixed(1)} seconds, ${Math.round(s.work?.megabytes ?? 0)} MB kept ready`,
+        `Pictures unpacked and sent while the camera moved: ${s.decodes} and ${s.uploads}`,
         `Let in, longest gap between pictures: ${Math.round(s.letInGap)} ms`,
         `Graphics: ${s.chip}`,
         `Window: ${window.innerWidth} x ${window.innerHeight} at ${window.devicePixelRatio}`,
@@ -53,21 +53,25 @@ export function useReadout() {
     return () => window.clearInterval(timer)
   }, [shown])
 
-  const note = useCallback(({ now, spent, moving, position, drawn, letIn, refresh, glide }: Note) => {
+  const note = useCallback(({ now, spent, moving, position, ready, letIn, refresh, glide }: Note) => {
     const s = sums.current
     const step = Math.abs(position - s.at)
     s.at = position
     s.refresh = refresh
     if (glide) {
+      const work = glide.work
+      if (moving && s.work) {
+        s.decodes += work.decodes - s.work.decodes
+        s.uploads += work.uploads - s.work.uploads
+      }
       s.chip = glide.chip
-      s.detail = glide.sharpness
+      s.work = work
     }
     if (moving) {
       s.moved += 1
       s.travel += step
       s.change += Math.abs(step - s.step)
-      if (!drawn) s.held += 1
-      if (drawn?.light) s.light += 1
+      if (!ready) s.held += 1
       if (spent > refresh * 1.5) s.late += 1
       s.pause = Math.max(s.pause, spent)
     }
