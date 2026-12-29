@@ -1,0 +1,70 @@
+import data from './camera.json'
+
+type Vector = [number, number, number]
+
+export interface Pose {
+  eye: Vector
+  turn: number[]
+  zoom: number
+  centre: [number, number]
+}
+
+export interface Shift {
+  plane: Float32Array
+  depth: Float32Array
+}
+
+const ASPECT = 16 / 9
+export const LAST = data.near.length - 1
+
+export const nearest = (picture: number) => data.near[picture]
+
+export function poseAt(picture: number): Pose {
+  const at = Math.min(LAST, Math.max(0, picture)) * data.fine
+  const from = Math.min(Math.floor(at), LAST * data.fine - 1)
+  const part = at - from
+  const v = Array.from({ length: data.size }, (_, i) => {
+    const a = data.path[from * data.size + i]
+    return a + (data.path[(from + 1) * data.size + i] - a) * part
+  })
+  const length = Math.hypot(v[3], v[4], v[5], v[6])
+  const [w, x, y, z] = v.slice(3, 7).map((value) => value / length)
+  return {
+    eye: [v[0], v[1], v[2]],
+    turn: [
+      1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y),
+      2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x),
+      2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y),
+    ],
+    zoom: 0.5 / Math.tan((v[7] * Math.PI) / 360),
+    centre: [0.5 + v[8], 0.5 + v[9]],
+  }
+}
+
+function toScreen(pose: Pose, world: Vector): Vector {
+  const r = pose.turn
+  const x = r[0] * world[0] + r[3] * world[1] + r[6] * world[2]
+  const y = r[1] * world[0] + r[4] * world[1] + r[7] * world[2]
+  const depth = -(r[2] * world[0] + r[5] * world[1] + r[8] * world[2])
+  return [(x * pose.zoom) / ASPECT + pose.centre[0] * depth, -y * pose.zoom + pose.centre[1] * depth, depth]
+}
+
+function ray(pose: Pose, u: number, v: number, w: number): Vector {
+  const r = pose.turn
+  const x = ((u - pose.centre[0] * w) * ASPECT) / pose.zoom
+  const y = -(v - pose.centre[1] * w) / pose.zoom
+  return [r[0] * x + r[1] * y - r[2] * w, r[3] * x + r[4] * y - r[5] * w, r[6] * x + r[7] * y - r[8] * w]
+}
+
+export function shiftBetween(picture: number, target: Pose): Shift {
+  const source = poseAt(picture)
+  const columns = [ray(source, 1, 0, 0), ray(source, 0, 1, 0), ray(source, 0, 0, 1)].map((column) => toScreen(target, column))
+  const near = data.near[picture]
+  const move = source.eye.map((value, i) => (value - target.eye[i]) / near) as Vector
+  return { plane: new Float32Array(columns.flat()), depth: new Float32Array(toScreen(target, move)) }
+}
+
+export function project(pose: Pose, point: Vector): [number, number] {
+  const [x, y, depth] = toScreen(pose, point.map((value, i) => value - pose.eye[i]) as Vector)
+  return [x / depth, y / depth]
+}

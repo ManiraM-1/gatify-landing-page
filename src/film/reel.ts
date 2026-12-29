@@ -1,4 +1,9 @@
-import { CODEC, readFrames, type Shot } from './clip'
+import { CODEC, readFrames } from './ivf'
+
+export interface Shot {
+  picture: ImageBitmap
+  index: number
+}
 
 const AHEAD = 10
 const BEHIND = 2

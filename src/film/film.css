@@ -37,3 +37,19 @@
 .story--film .scene-label {
   transition: opacity 0.35s;
 }
+
+.film-readout {
+  position: absolute;
+  z-index: 5;
+  left: 16px;
+  bottom: 16px;
+  margin: 0;
+  padding: 14px 16px;
+  max-width: calc(100% - 32px);
+  border-radius: 10px;
+  background: rgb(8 14 46 / 0.92);
+  color: #fff;
+  font: 13px/1.5 ui-monospace, Consolas, monospace;
+  white-space: pre-wrap;
+  user-select: text;
+}

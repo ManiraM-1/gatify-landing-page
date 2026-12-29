@@ -1,14 +1,19 @@
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import { useDemo } from '../demo/DemoContext'
 import { sceneLabel } from '../demo/wording'
-import { Clip, canPlayClips } from './clip'
+import { LAST, poseAt, project } from './camera'
+import { Glide } from './glide'
+import { canDecode, readFrames } from './ivf'
+import { useReadout } from './readout'
 import { Reel } from './reel'
-import vanPath from './vanPath.json'
 
 const GLIDE = '/film/glide.ivf'
+const DEPTH = '/film/depth.ivf'
 const LET_IN = '/film/let-in.ivf'
 const LET_IN_SHAPE = '/film/let-in-shape.webp'
-const LET_IN_FPS = 25
+const LET_IN_FPS = 30
+const VAN: [number, number, number] = [-5.7, -49.3, 2.25]
+const STEP = 0.00002
 const PART = { left: 768, top: 200, width: 672, height: 880 }
 const SHAPE = { columns: 20, width: 84, height: 110, gap: 1 }
 const WIDTH = 1920
@@ -16,9 +21,9 @@ const HEIGHT = 1080
 const AT_GATE = 0.9995
 
 interface Films {
-  glide: Clip
-  letIn: Reel
-  shape: ImageBitmap
+  glide: Glide
+  letIn?: Reel
+  shape?: ImageBitmap
 }
 
 interface Props {
@@ -50,29 +55,35 @@ export function GateFilm({ progress, running, still, toGate }: Props) {
   const letInView = useRef<HTMLDivElement>(null)
   const moving = useRef<HTMLCanvasElement>(null)
   const label = useRef<HTMLDivElement>(null)
-  const [clips, setClips] = useState<Films | null>(null)
+  const films = useRef<Films | null>(null)
+  const [live, setLive] = useState(false)
   const phase = useRef(state.gate)
   phase.current = state.gate
   const text = sceneLabel(0, state)
+  const { note, panel } = useReadout()
 
   useEffect(() => {
     if (still) return
     let open = true
-    let loaded: Films | null = null
-    canPlayClips()
+    canDecode()
       .then(async (able) => {
         if (!able || !open) return
-        const glide = await Clip.load(GLIDE)
+        const [colours, distances] = await Promise.all([readFrames(GLIDE), readFrames(DEPTH)])
+        if (!open) return
+        const glide = new Glide(canvas.current!, colours, distances)
+        films.current = { glide }
+        setLive(true)
         const [letIn, shape] = await Promise.all([Reel.load(LET_IN), loadPicture(LET_IN_SHAPE)])
-        loaded = { glide, letIn, shape }
-        if (open) setClips(loaded)
-        else [glide, letIn].forEach((clip) => clip.close())
+        if (open) films.current = { glide, letIn, shape }
+        else letIn.close()
       })
       .catch(() => undefined)
     return () => {
       open = false
-      loaded?.glide.close()
-      loaded?.letIn.close()
+      films.current?.glide.close()
+      films.current?.letIn?.close()
+      films.current = null
+      setLive(false)
     }
   }, [still])
 
@@ -82,15 +93,17 @@ export function GateFilm({ progress, running, still, toGate }: Props) {
 
   useEffect(() => {
     if (!running) return
-    const pen = canvas.current!.getContext('2d', { alpha: false })!
     const layer = moving.current!.getContext('2d')!
     let shown = progress.current
     let heading = 1
+    let wasScrolling = false
     let clock = 0
     let cover = 0
     let last = performance.now()
     let request = 0
-    let drawn = ''
+    let alive = 0
+    let refresh = 16.7
+    const gaps: number[] = []
     let layered = -1
     let crispWide = 1
     let crispGate = 0
@@ -120,15 +133,21 @@ export function GateFilm({ progress, running, still, toGate }: Props) {
 
     const draw = (now: number) => {
       request = requestAnimationFrame(draw)
-      const delta = Math.min(0.1, (now - last) / 1000)
+      const spent = now - last
+      const delta = Math.min(0.1, spent / 1000)
+      gaps.push(spent)
+      if (gaps.length === 40) {
+        refresh = Math.min(34, Math.max(4, gaps.sort((a, b) => a - b)[10]))
+        gaps.length = 0
+      }
       last = now
       const wanted = progress.current
       const gap = wanted - shown
-      if (Math.abs(gap) > 0.0004) heading = Math.sign(gap)
-      shown = still ? Math.round(wanted) : Math.abs(gap) < 0.0004 ? wanted : shown + gap * (1 - Math.exp(-delta * 9))
+      if (Math.abs(gap) > STEP) heading = Math.sign(gap)
+      shown = still ? Math.round(wanted) : Math.abs(gap) < STEP ? wanted : shown + gap * (1 - Math.exp(-delta * 9))
 
       const arrived = shown > AT_GATE
-      const letIn = clips?.letIn
+      const letIn = films.current?.letIn
       const seconds = letIn ? letIn.length / LET_IN_FPS : 0
       const opening = phase.current === 'entering' || (phase.current === 'done' && clock > 0 && clock < seconds)
       const past = !opening && (phase.current === 'done' || phase.current === 'leaving')
@@ -136,10 +155,10 @@ export function GateFilm({ progress, running, still, toGate }: Props) {
       if (opening && arrived) clock = Math.min(clock + delta, seconds || 9)
       if (phase.current === 'waiting' || phase.current === 'arriving') clock = 0
 
-      const glide = clips?.glide
+      const glide = films.current?.glide
       const frame = letIn && opening && clock > 0 ? Math.min(letIn.length - 1, Math.floor(clock * LET_IN_FPS)) : -1
       if (letIn && frame >= 0) {
-        drawMoving(letIn, clips.shape, frame)
+        drawMoving(letIn, films.current!.shape!, frame)
       } else if (layered >= 0 && (past || cover < 0.01)) {
         layer.clearRect(0, 0, WIDTH, HEIGHT)
         layered = -1
@@ -150,16 +169,15 @@ export function GateFilm({ progress, running, still, toGate }: Props) {
       const cut = covering && opening && layered >= 0
       cover = cut ? 1 : cover + ((covering ? 1 : 0) - cover) * (1 - Math.exp(-delta * 14))
 
-      const shot = glide?.at(shown * (glide.length - 1), heading)
-      const resting = Math.abs(gap) < 0.0004
-      const key = `${shown.toFixed(4)}|${shot?.index}`
-      if (shot && (key !== drawn || !resting)) {
-        drawn = key
-        pen.drawImage(shot.picture, 0, 0, WIDTH, HEIGHT)
-      }
+      const scrolling = Math.abs(gap) >= STEP
+      const drawn = glide && !still ? glide.tick(shown * LAST, heading, scrolling) : null
+      if (glide && scrolling && wasScrolling) glide.pace(spent, refresh)
+      note({ now, spent, moving: scrolling && wasScrolling, position: shown * LAST, drawn, letIn: opening ? layered : -1, refresh, glide })
+      wasScrolling = scrolling
 
-      const ready = glide && shot ? 1 : 0
-      canvas.current!.style.opacity = String(ready)
+      const ready = drawn !== null
+      alive = ready ? Math.min(1, alive + delta * 5) : 0
+      canvas.current!.style.opacity = String(alive)
       if (ready) {
         crispWide = settle(crispWide, shown < 0.0005 ? 1 : 0, delta)
         crispGate = settle(crispGate, shown > 0.9995 ? 1 : 0, delta)
@@ -173,7 +191,7 @@ export function GateFilm({ progress, running, still, toGate }: Props) {
 
       const box = canvas.current!
       const scale = Math.max(box.offsetWidth / WIDTH, box.offsetHeight / HEIGHT)
-      const spot = vanPath[Math.round(shown * (vanPath.length - 1))]
+      const spot = project(poseAt(shown * LAST), VAN)
       const x = (spot[0] - 0.5) * WIDTH * scale + box.offsetWidth / 2
       const y = (spot[1] - 0.5) * HEIGHT * scale + box.offsetHeight / 2
       label.current!.style.transform = `translate(${x}px, ${y}px)`
@@ -181,11 +199,11 @@ export function GateFilm({ progress, running, still, toGate }: Props) {
     }
     request = requestAnimationFrame(draw)
     return () => cancelAnimationFrame(request)
-  }, [clips, dispatch, progress, running, still])
+  }, [dispatch, note, progress, running, still])
 
   return (
     <>
-      <div className="film" data-live={clips !== null}>
+      <div className="film" data-live={live}>
         <img ref={wide} src="/film/wide.webp" width={2560} height={1440} fetchPriority="high" alt="A gated community at dusk seen from above, with three towers, courts, a pool and the main gate" />
         <canvas ref={canvas} width={WIDTH} height={HEIGHT} aria-hidden="true" />
         <img ref={gate} src="/film/gate.webp" width={2560} height={1440} alt="" />
@@ -197,6 +215,7 @@ export function GateFilm({ progress, running, still, toGate }: Props) {
       <div className="scene-label" ref={label} aria-hidden="true">
         <span>{text}</span>
       </div>
+      {panel}
     </>
   )
 }
