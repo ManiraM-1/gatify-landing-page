@@ -1,5 +1,6 @@
-import { poseAt, shiftFrom, type Key, type Shift } from './camera'
+import { poseAt, rays, shiftFrom, type Key, type Pose } from './camera'
 import type { FilmPart } from './messages'
+import { COVER, outlines, POST_CELLS } from './posts'
 
 const VERTEX = `#version 300 es
 out vec2 at;
@@ -7,6 +8,14 @@ void main() {
   vec2 corner = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
   at = vec2(corner.x, 1.0 - corner.y);
   gl_Position = vec4(corner * 2.0 - 1.0, 0.0, 1.0);
+}`
+
+const PATCH = `#version 300 es
+uniform vec4 bounds;
+out vec2 at;
+void main() {
+  at = mix(bounds.xy, bounds.zw, vec2(gl_VertexID & 1, gl_VertexID >> 1));
+  gl_Position = vec4(at.x * 2.0 - 1.0, 1.0 - at.y * 2.0, 0.0, 1.0);
 }`
 
 const SPLIT = `#version 300 es
@@ -56,22 +65,14 @@ vec3 ${side}Look(vec2 p) {
   return shines ? mix(plain, shining, lit) : plain;
 }`
 
-const MOVE = `#version 300 es
-precision highp float;
-uniform sampler2D beforeLight, beforeTint, beforeDepth, beforeBounds, afterLight, afterTint, afterDepth, afterBounds;
-uniform sampler2D beforeOther, beforeOtherTint, beforeLit, beforeLitTint, afterOther, afterOtherTint, afterLit, afterLitTint;
-uniform vec4 beforeOtherArea, beforeLitArea, afterOtherArea, afterLitArea;
-uniform float lit;
+const FIND = `
+uniform sampler2D beforeDepth, beforeBounds, afterDepth, afterBounds;
 uniform mat3 beforePlane, afterPlane;
 uniform vec3 beforeMove, afterMove;
 uniform float part, ratio;
 uniform vec4 view;
-in vec2 at;
-out vec4 colour;
 vec2 aim;
 
-const float EDGE = 0.95;
-const vec2 SIZE = vec2(1920.0, 1080.0);
 const vec2 CELLS = vec2(960.0, 540.0);
 const float STEPS = 24.0;
 
@@ -126,6 +127,28 @@ vec4 find(sampler2D depth, sampler2D bounds, mat3 plane, vec3 move) {
   return vec4(p, trust * rim.x * rim.y, s);
 }
 
+float share(vec4 a, vec4 b) {
+  float nearA = a.w;
+  float nearB = b.w * ratio;
+  float gap = (nearA - nearB) / max(max(nearA, nearB), 0.01);
+  float wa = (1.0 - part) * (0.004 + a.z) * (1.0 - 0.94 * smoothstep(0.04, 0.12, -gap));
+  float wb = part * (0.004 + b.z) * (1.0 - 0.94 * smoothstep(0.04, 0.12, gap));
+  return wb / max(wa + wb, 1e-6);
+}
+`
+
+const MOVE = `#version 300 es
+precision highp float;
+uniform sampler2D beforeLight, beforeTint, afterLight, afterTint;
+uniform sampler2D beforeOther, beforeOtherTint, beforeLit, beforeLitTint, afterOther, afterOtherTint, afterLit, afterLitTint;
+uniform vec4 beforeOtherArea, beforeLitArea, afterOtherArea, afterLitArea;
+uniform float lit;
+in vec2 at;
+out vec4 colour;
+
+const float EDGE = 0.95;
+const vec2 SIZE = vec2(1920.0, 1080.0);
+${FIND}
 vec3 pick(sampler2D light, sampler2D tint, vec2 p, vec2 size) {
   vec2 spot = p * size;
   vec2 base = floor(spot - 0.5) + 0.5;
@@ -159,19 +182,73 @@ void main() {
   aim = view.xy + at * view.zw;
   vec4 a = find(beforeDepth, beforeBounds, beforePlane, beforeMove);
   vec4 b = find(afterDepth, afterBounds, afterPlane, afterMove);
-  float nearA = a.w;
-  float nearB = b.w * ratio;
-  float gap = (nearA - nearB) / max(max(nearA, nearB), 0.01);
-  float wa = (1.0 - part) * (0.004 + a.z) * (1.0 - 0.94 * smoothstep(0.04, 0.12, -gap));
-  float wb = part * (0.004 + b.z) * (1.0 - 0.94 * smoothstep(0.04, 0.12, gap));
-  float share = wb / max(wa + wb, 1e-6);
+  float side = share(a, b);
   vec3 seen;
-  if (share < 0.002) seen = beforeLook(a.xy);
-  else if (share > 0.998) seen = afterLook(b.xy);
-  else seen = mix(beforeLook(a.xy), afterLook(b.xy), share);
+  if (side < 0.002) seen = beforeLook(a.xy);
+  else if (side > 0.998) seen = afterLook(b.xy);
+  else seen = mix(beforeLook(a.xy), afterLook(b.xy), side);
   float y = (seen.x * 255.0 - 16.0) / 219.0;
   vec2 c = (seen.yz * 255.0 - 128.0) / 224.0;
   colour = vec4(y + 1.5748 * c.y, y - 0.1873 * c.x - 0.4681 * c.y, y + 1.8556 * c.x, 1.0);
+}`
+
+const POST = `#version 300 es
+precision highp float;
+uniform sampler2D paint;
+uniform mat3 rays;
+uniform vec3 eye, low, high;
+uniform bool box;
+uniform int column, beforeRow, afterRow;
+uniform float lit, near, strength;
+uniform vec2 pixels;
+in vec2 at;
+out vec4 colour;
+${FIND}
+${COVER}
+vec3 shade(int place) {
+  vec3 plain = mix(texelFetch(paint, ivec2(column + place, beforeRow), 0).rgb, texelFetch(paint, ivec2(column + place, afterRow), 0).rgb, part);
+  vec3 shining = mix(texelFetch(paint, ivec2(column + place, beforeRow + 1), 0).rgb, texelFetch(paint, ivec2(column + place, afterRow + 1), 0).rgb, part);
+  return mix(plain, shining, lit);
+}
+
+vec3 grid(vec2 spot, ivec2 size, int start) {
+  vec2 p = clamp(spot, vec2(0.0), vec2(size - 1));
+  ivec2 a = min(ivec2(p), size - 2);
+  vec2 f = p - vec2(a);
+  int i = start + a.y * size.x + a.x;
+  return mix(mix(shade(i), shade(i + 1), f.x), mix(shade(i + size.x), shade(i + size.x + 1), f.x), f.y);
+}
+
+void main() {
+  float seen = cover(at * pixels);
+  if (seen <= 0.0) discard;
+  aim = view.xy + at * view.zw;
+  vec3 sight = rays * vec3(aim, 1.0);
+  float away;
+  vec3 tone;
+  if (box) {
+    vec3 first = min((low - eye) / sight, (high - eye) / sight);
+    away = max(first.x, max(first.y, first.z));
+    vec3 q = (clamp(eye + sight * away, low, high) - low) / (high - low);
+    int face = away == first.x ? 0 : away == first.y ? 1 : 2;
+    vec2 spot = face == 0 ? q.yz : face == 1 ? q.xz : q.xy;
+    tone = grid((spot - 0.12) / 0.76 * 3.0, ivec2(4), face * 16);
+  } else {
+    vec2 a = low.xy - eye.xy;
+    float reach = length(sight.xy);
+    away = dot(a, sight.xy) / (reach * reach);
+    float rise = clamp((eye.z + sight.z * away - low.z) / (high.z - low.z), 0.0, 1.0);
+    float radius = mix(high.x, high.y, rise);
+    vec2 miss = sight.xy * away - a;
+    float turn = dot(miss, vec2(a.y, -a.x) / length(a)) / radius;
+    tone = grid(vec2(turn / 0.6 + 1.0, rise * 16.0 - 0.5), ivec2(3, 16), 0);
+    away -= radius / reach;
+  }
+  vec4 a = find(beforeDepth, beforeBounds, beforePlane, beforeMove);
+  vec4 b = find(afterDepth, afterBounds, afterPlane, afterMove);
+  float scene = mix(a.w, b.w * ratio, share(a, b));
+  float front = scene * away / near;
+  colour = vec4(tone, seen * strength * (1.0 - smoothstep(1.03, 1.07, front)));
 }`
 
 const WIDTH = 1920
@@ -214,6 +291,8 @@ export class Painter {
   private readonly split: Program
   private readonly edges: Program
   private readonly move: Program
+  private readonly post: Program
+  private paint: WebGLTexture | null = null
   private readonly frame: WebGLFramebuffer
   private readonly bare: WebGLVertexArrayObject
   private readonly blocks: EXT_texture_compression_rgtc | null
@@ -223,6 +302,7 @@ export class Painter {
     this.split = this.build(SPLIT)
     this.edges = this.build(BOUNDS)
     this.move = this.build(MOVE)
+    this.post = this.build(POST, PATCH)
     this.frame = gl.createFramebuffer()!
     this.bare = gl.createVertexArray()!
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1)
@@ -235,10 +315,24 @@ export class Painter {
     return this.blocks !== null
   }
 
-  private build(fragment: string): Program {
+  get painted() {
+    return this.paint !== null
+  }
+
+  keepPaint(picture: ImageBitmap) {
+    const gl = this.gl
+    this.paint = gl.createTexture()!
+    gl.activeTexture(gl.TEXTURE0)
+    gl.bindTexture(gl.TEXTURE_2D, this.paint)
+    this.smooth()
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, picture)
+    picture.close()
+  }
+
+  private build(fragment: string, vertex = VERTEX): Program {
     const gl = this.gl
     const program = gl.createProgram()!
-    for (const [kind, text] of [[gl.VERTEX_SHADER, VERTEX], [gl.FRAGMENT_SHADER, fragment]] as const) {
+    for (const [kind, text] of [[gl.VERTEX_SHADER, vertex], [gl.FRAGMENT_SHADER, fragment]] as const) {
       const shader = gl.createShader(kind)!
       gl.shaderSource(shader, text)
       gl.compileShader(shader)
@@ -285,7 +379,8 @@ export class Painter {
 
   tidy() {
     if (this.whole) this.gl.deleteTexture(this.whole)
-    this.whole = null
+    if (this.paint) this.gl.deleteTexture(this.paint)
+    this.whole = this.paint = null
   }
 
   private send(plane: Plane, bytes: Uint8Array, channels: 1 | 2, packed: boolean) {
@@ -376,40 +471,91 @@ export class Painter {
     this.view = [Math.floor((WIDTH - wide) / 2) / WIDTH, Math.floor((HEIGHT - high) / 2) / HEIGHT, wide / WIDTH, high / HEIGHT]
   }
 
+  private aim({ spot }: Program, position: number, before: Side, after: Side, pose: Pose) {
+    const gl = this.gl
+    const sides: [string, Key][] = [
+      ['before', before.key],
+      ['after', after.key],
+    ]
+    for (const [name, key] of sides) {
+      const shift = shiftFrom(pose, key)
+      gl.uniformMatrix3fv(spot(`${name}Plane`), false, shift.plane)
+      gl.uniform3fv(spot(`${name}Move`), shift.depth)
+    }
+    const gap = after.key.at - before.key.at
+    gl.uniform1f(spot('part'), gap > 0 ? (position - before.key.at) / gap : 0)
+    gl.uniform1f(spot('ratio'), before.key.near / after.key.near)
+    gl.uniform4f(spot('view'), this.view[0], this.view[1], this.view[2], this.view[3])
+  }
+
+  private sampler({ spot }: Program) {
+    const textures: WebGLTexture[] = []
+    return {
+      textures,
+      use: (name: string, texture: WebGLTexture) => {
+        this.gl.uniform1i(spot(name), textures.length)
+        textures.push(texture)
+      },
+    }
+  }
+
   draw(position: number, before: Side, after: Side, lit: number) {
     const gl = this.gl
     const pose = poseAt(position)
     const { spot } = this.move
-    const sides: [string, Side, Shift][] = [
-      ['before', before, shiftFrom(pose, before.key)],
-      ['after', after, shiftFrom(pose, after.key)],
-    ]
-    const planes: WebGLTexture[] = []
-    const use = (name: string, plane: Plane) => {
-      gl.uniform1i(spot(name), planes.length)
-      planes.push(plane.texture)
-    }
     gl.useProgram(this.move.program)
-    for (const [name, { whole, other, lit: shining, depth }, shift] of sides) {
-      use(`${name}Light`, whole.light)
-      use(`${name}Tint`, whole.tint)
-      use(`${name}Depth`, depth.cells)
-      use(`${name}Bounds`, depth.bounds)
-      use(`${name}Other`, (other ?? whole).light)
-      use(`${name}OtherTint`, (other ?? whole).tint)
-      use(`${name}Lit`, (shining ?? whole).light)
-      use(`${name}LitTint`, (shining ?? whole).tint)
+    const { textures, use } = this.sampler(this.move)
+    for (const [name, { whole, other, lit: shining, depth }] of [['before', before], ['after', after]] as const) {
+      use(`${name}Light`, whole.light.texture)
+      use(`${name}Tint`, whole.tint.texture)
+      use(`${name}Depth`, depth.cells.texture)
+      use(`${name}Bounds`, depth.bounds.texture)
+      use(`${name}Other`, (other ?? whole).light.texture)
+      use(`${name}OtherTint`, (other ?? whole).tint.texture)
+      use(`${name}Lit`, (shining ?? whole).light.texture)
+      use(`${name}LitTint`, (shining ?? whole).tint.texture)
       gl.uniform4fv(spot(`${name}OtherArea`), other?.area ?? NOWHERE)
       gl.uniform4fv(spot(`${name}LitArea`), shining?.area ?? NOWHERE)
-      gl.uniformMatrix3fv(spot(`${name}Plane`), false, shift.plane)
-      gl.uniform3fv(spot(`${name}Move`), shift.depth)
     }
-    this.into(null, this.move, planes)
+    this.into(null, this.move, textures)
+    this.aim(this.move, position, before, after, pose)
     gl.uniform1f(spot('lit'), lit)
-    const gap = after.key.at - before.key.at
-    gl.uniform1f(spot('part'), gap > 0 ? (position - before.key.at) / gap : 0)
-    gl.uniform4f(spot('view'), this.view[0], this.view[1], this.view[2], this.view[3])
-    gl.uniform1f(spot('ratio'), before.key.near / after.key.near)
     gl.drawArrays(gl.TRIANGLES, 0, 3)
+  }
+
+  drawPosts(position: number, before: Side, after: Side, lit: number, rows: [number, number], strength: number) {
+    const gl = this.gl
+    const pose = poseAt(position)
+    const { spot } = this.post
+    const { width, height } = gl.canvas
+    gl.useProgram(this.post.program)
+    const { textures, use } = this.sampler(this.post)
+    use('beforeDepth', before.depth.cells.texture)
+    use('beforeBounds', before.depth.bounds.texture)
+    use('afterDepth', after.depth.cells.texture)
+    use('afterBounds', after.depth.bounds.texture)
+    use('paint', this.paint!)
+    this.into(null, this.post, textures)
+    this.aim(this.post, position, before, after, pose)
+    gl.uniformMatrix3fv(spot('rays'), false, rays(pose))
+    gl.uniform3fv(spot('eye'), pose.eye)
+    gl.uniform1f(spot('near'), before.key.near)
+    gl.uniform1f(spot('lit'), lit)
+    gl.uniform1f(spot('strength'), strength)
+    gl.uniform1i(spot('beforeRow'), rows[0])
+    gl.uniform1i(spot('afterRow'), rows[1])
+    gl.uniform2f(spot('pixels'), width, height)
+    gl.enable(gl.BLEND)
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
+    for (const { index, box, low, high, bounds, sides } of outlines(pose, this.view, width, height)) {
+      gl.uniform1i(spot('box'), box ? 1 : 0)
+      gl.uniform1i(spot('column'), index * POST_CELLS)
+      gl.uniform3fv(spot('low'), low)
+      gl.uniform3fv(spot('high'), high)
+      gl.uniform3fv(spot('sides[0]'), sides)
+      gl.uniform4f(spot('bounds'), bounds[0] / width, bounds[1] / height, bounds[2] / width, bounds[3] / height)
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
+    }
+    gl.disable(gl.BLEND)
   }
 }

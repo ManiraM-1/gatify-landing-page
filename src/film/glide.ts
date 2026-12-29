@@ -1,6 +1,7 @@
 import { GONE, KEYS, LIT, SCENES, type Scene } from './camera'
 import type { FilmKind, FilmPart, FromWorker, ToWorker } from './messages'
 import code from './unpack.worker?worker&url'
+import { FIRST_POST_KEY } from './posts'
 import { Painter, type Depth, type Picture, type Side } from './painter'
 
 const SPEND = 6
@@ -160,11 +161,13 @@ export class Glide {
   constructor(
     private readonly canvas: HTMLCanvasElement,
     private readonly files: FilmFiles[],
+    paint: Promise<ImageBitmap>,
   ) {
     const gl = canvas.getContext('webgl2', { alpha: false, antialias: false, depth: false, powerPreference: 'high-performance' })
     if (!gl) throw new Error('This browser has no WebGL 2')
     canvas.addEventListener('webglcontextlost', this.lost)
     this.painter = new Painter(gl)
+    paint.then((picture) => (this.broken ? picture.close() : this.painter.keepPaint(picture))).catch(this.fail)
   }
 
   get chip() {
@@ -197,7 +200,7 @@ export class Glide {
   }
 
   private ready(key: number) {
-    return this.filmOf(key)?.ready(key) ?? false
+    return (key < FIRST_POST_KEY || this.painter.painted) && (this.filmOf(key)?.ready(key) ?? false)
   }
 
   private arrange(position: number, moving: boolean) {
@@ -252,7 +255,11 @@ export class Glide {
     const name = `${position}|${gone}|${lit}`
     if (hidden || name === this.drawn) return true
     this.painter.fit(...this.room)
-    this.painter.draw(position, this.filmOf(before)!.side(before, gone), this.filmOf(before + 1)!.side(before + 1, gone), lit)
+    const sides = [this.filmOf(before)!.side(before, gone), this.filmOf(before + 1)!.side(before + 1, gone)] as const
+    this.painter.draw(position, ...sides, lit)
+    const row = before - FIRST_POST_KEY
+    const part = (position - sides[0].key.at) / (sides[1].key.at - sides[0].key.at)
+    if (row >= -1 && (row >= 0 || part > 0)) this.painter.drawPosts(position, ...sides, lit, [Math.max(0, row) * 2, (row + 1) * 2], row < 0 ? Math.min(1, part * 4) : 1)
     this.drawn = name
     return true
   }

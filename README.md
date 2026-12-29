@@ -20,7 +20,7 @@ Open http://localhost:8080. `npm run build` checks the types and writes the fini
 | `src/pages` | One file per address: home, privacy, terms, not found |
 | `src/story` | The top of the page: scrolling, chapter text, layout. Edit the words in `chapters.ts` |
 | `src/phone` | The resident app screens inside the phone |
-| `src/film` | The laptop demo: the rendered camera move, Let in, the court lights and the players. The films are in `public/film` |
+| `src/film` | The laptop demo: the rendered camera move, Let in, the court lights, the players and the lamp posts drawn in front. The films are in `public/film` |
 | `src/society` | The 3D society: buildings, gate, vehicles, court, camera |
 | `src/society/shaders` | The small programs that run on the graphics card and decide the colour of every point |
 | `src/demo` | The shared demo state. `state.ts` works like a small service class: every tap is an action, and one method decides the new state |

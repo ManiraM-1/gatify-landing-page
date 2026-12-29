@@ -88,13 +88,26 @@ export function shiftFrom(target: Pose, { pose, near }: Key): Shift {
   return { plane: new Float32Array(columns.flat()), depth: new Float32Array(toScreen(pose, move)) }
 }
 
-export function project(pose: Pose, point: Vector): [number, number] {
+export function project(pose: Pose, point: Vector): Vector {
   const [x, y, depth] = toScreen(pose, point.map((value, i) => value - pose.eye[i]) as Vector)
-  return [x / depth, y / depth]
+  return [x / depth, y / depth, depth]
 }
 
-export function planted(from: Pose, to: Pose, [u, v]: [number, number], height: number): [number, number] {
-  const sight = ray(from, u, v, 1)
-  const reach = (height - from.eye[2]) / sight[2]
-  return project(to, from.eye.map((value, i) => value + sight[i] * reach) as Vector)
+export function rays(pose: Pose): Float32Array {
+  return new Float32Array([ray(pose, 1, 0, 0), ray(pose, 0, 1, 0), ray(pose, 0, 0, 1)].flat())
+}
+
+export function rightOf({ turn }: Pose): Vector {
+  return [turn[0], turn[3], turn[6]]
+}
+
+export function across(from: Pose, to: Pose, point: Vector, facing: Vector): Float32Array {
+  const dot = (a: Vector, b: Vector) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+  const apart = from.eye.map((value, i) => value - to.eye[i]) as Vector
+  const reach = dot(facing, point.map((value, i) => value - from.eye[i]) as Vector)
+  const columns = [ray(from, 1, 0, 0), ray(from, 0, 1, 0), ray(from, 0, 0, 1)].map((sight) => {
+    const lean = dot(facing, sight)
+    return toScreen(to, sight.map((value, i) => value * reach + apart[i] * lean) as Vector)
+  })
+  return new Float32Array(columns.flat())
 }

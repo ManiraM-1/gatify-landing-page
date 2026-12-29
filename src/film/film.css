@@ -50,10 +50,3 @@
   white-space: pre-wrap;
   user-select: text;
 }
-
-.film .film-players {
-  inset: 0 auto auto 0;
-  width: auto;
-  height: auto;
-  transform-origin: 0 0;
-}

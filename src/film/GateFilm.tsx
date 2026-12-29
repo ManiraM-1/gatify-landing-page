@@ -14,9 +14,10 @@ const FILES: FilmFiles[] = [
   { picture: `${BASE}film/glide.ivf`, depth: `${BASE}film/depth.ivf` },
   { picture: `${BASE}film/court.ivf`, depth: `${BASE}film/court-depth.ivf` },
 ]
+const POSTS = `${BASE}film/posts.png`
 const LET_IN = `${BASE}film/let-in.ivf`
 const RALLY = `${BASE}film/rally.ivf`
-const RALLY_SHAPE = `${BASE}film/rally-shape.webp`
+const PLACES = `${BASE}film/rally.json`
 const LET_IN_SHAPE = `${BASE}film/let-in-shape.webp`
 const LET_IN_FPS = 30
 const VAN: [number, number, number] = [-5.7, -49.3, 2.25]
@@ -108,7 +109,7 @@ export function GateFilm({ progress, running, still, chapter, toGate }: Props) {
         if (!open) return
         able.current = yes
         if (!yes) return
-        const glide = new Glide(box, FILES)
+        const glide = new Glide(box, FILES, loadPicture(POSTS))
         films.current = { glide }
         watcher.observe(box)
         setLive(true)
@@ -116,7 +117,7 @@ export function GateFilm({ progress, running, still, chapter, toGate }: Props) {
         if (!open) return letIn.close()
         letIn.play(0)
         films.current = { glide, letIn, shape }
-        const rally = await Rally.load(players.current!, RALLY, loadPicture(RALLY_SHAPE))
+        const rally = await Rally.load(players.current!, RALLY, PLACES)
         if (!open) return rally.close()
         films.current = { ...films.current, rally }
       })
@@ -277,7 +278,7 @@ export function GateFilm({ progress, running, still, chapter, toGate }: Props) {
         </div>
         <img ref={court} src={`${BASE}film/court.webp`} width={2560} height={1440} alt="" />
         <img ref={courtLit} src={`${BASE}film/court-lit.webp`} width={2560} height={1440} alt="" />
-        <canvas className="film-players" ref={players} width={Rally.width} height={Rally.height} aria-hidden="true" />
+        <canvas className="film-players" ref={players} width={WIDTH} height={HEIGHT} aria-hidden="true" />
       </div>
       <div className="scene-label" ref={label} aria-hidden="true">
         <span>{text}</span>
