@@ -1,6 +1,6 @@
 import { CODEC } from './ivf'
 import { LAST } from './camera'
-import { Painter, type Layer } from './painter'
+import { Painter, type Held, type Layer } from './painter'
 
 const GROUP = 12
 const REACH = 13
@@ -15,9 +15,10 @@ const FILLS = 2
 const NEARBY = 2
 const EASY = 300
 const HURRY = 0.9
+const SETTLED = 8
 const DETAILS = [1, 0.75, 0.5, 0.35]
 
-type Taker = (index: number, frame: VideoFrame) => void
+type Taker = (index: number, frame: VideoFrame) => unknown
 
 class Decoding {
   private readonly decoder: VideoDecoder
@@ -69,7 +70,9 @@ export class Glide {
   private readonly light = new Map<number, WebGLTexture>()
   private readonly depths: WebGLTexture[] = []
   private readonly scratch: WebGLTexture
-  private readonly queue: { index: number; frame: VideoFrame }[] = []
+  private readonly queue: Held[] = []
+  private copying = 0
+  private picked: Promise<void> | null = null
   private readonly asked = new Map<number, number>()
   private readonly groups: number
   private drawn = ''
@@ -79,6 +82,7 @@ export class Glide {
   private strain = 0
   private easy = 0
   private falls = 0
+  private rest = 99
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
@@ -97,7 +101,7 @@ export class Glide {
   }
 
   get chip() {
-    return this.painter.chip
+    return `${this.painter.chip}, ${this.painter.loading}`
   }
 
   get sharpness() {
@@ -112,18 +116,28 @@ export class Glide {
     this.broken = true
   }
 
-  private readonly takeDistance: Taker = (index, frame) => {
+  private readonly takeDistance: Taker = async (index, frame) => {
+    this.picked ??= this.painter.pickLoading(frame, this.scratch)
+    await this.picked
+    const held = await this.painter.hold(frame)
     if (!this.broken) {
-      this.painter.fill(this.scratch, frame)
       this.depths[index] = this.painter.texture(LIGHT.width, LIGHT.height, true)
-      this.painter.shrink(this.scratch, this.depths[index], LIGHT.width, LIGHT.height)
+      if (held.frame) {
+        this.painter.fill(this.scratch, held)
+        this.painter.shrink(this.scratch, this.depths[index], LIGHT.width, LIGHT.height)
+      } else this.painter.fill(this.depths[index], held, true)
     }
-    frame.close()
+    this.painter.release(held)
   }
 
-  private readonly takeColour: Taker = (index, frame) => {
-    if (this.broken || !(this.wanted(index) || this.learns(index))) frame.close()
-    else this.queue.push({ index, frame })
+  private readonly takeColour: Taker = async (index, frame) => {
+    if (this.broken || !(this.wanted(index) || this.learns(index))) return frame.close()
+    this.copying += 1
+    await this.picked
+    const held = await this.painter.hold(frame)
+    this.copying -= 1
+    if (this.broken) this.painter.release(held)
+    else this.queue.push(held)
   }
 
   private wanted(index: number) {
@@ -148,11 +162,12 @@ export class Glide {
     this.queue.sort((a, b) => Math.abs(a.index - this.near) - Math.abs(b.index - this.near))
     const most = this.speed > 0.4 || !this.ready ? FILLS : 1
     for (let done = 0; done < most && this.queue.length > 0; ) {
-      const { index, frame } = this.queue.shift()!
+      const held = this.queue.shift()!
+      const { index } = held
       const learn = this.learns(index)
       if (learn || this.wanted(index)) {
         const texture = this.room()
-        this.painter.fill(texture, frame)
+        this.painter.fill(texture, held)
         if (learn) {
           this.light.set(index, this.painter.texture(LIGHT.width, LIGHT.height))
           this.painter.shrink(texture, this.light.get(index)!, LIGHT.width, LIGHT.height)
@@ -161,7 +176,7 @@ export class Glide {
         else this.spare.push(texture)
         done += 1
       }
-      frame.close()
+      this.painter.release(held)
     }
   }
 
@@ -183,7 +198,7 @@ export class Glide {
   }
 
   private feed(heading: number) {
-    if (this.colours.left > WAITING - GROUP || this.queue.length > GROUP) return
+    if (this.copying > 0 || this.colours.left > WAITING - GROUP || this.queue.length > GROUP) return
     const here = Math.floor(this.near / GROUP)
     const recent = (group: number) => this.turn - (this.asked.get(group) ?? -99) < 8
     const needed = this.speed > HURRY ? undefined : [here, here + heading, here - heading].find((i) => i >= 0 && i < this.groups && this.missing(i, heading) && !recent(i))
@@ -219,7 +234,8 @@ export class Glide {
     const after = this.closest(position, false) ?? before
     if (!before || !after) return null
     const light = !this.full.has(before.index) || !this.full.has(after.index)
-    const detail = moving ? this.sharpness : 1
+    this.rest = moving ? 0 : this.rest + 1
+    const detail = this.rest > SETTLED ? 1 : this.sharpness
     const key = `${position}|${before.index}|${after.index}|${light}|${detail}`
     if (key !== this.drawn) this.painter.draw(position, before, after, this.depths, detail)
     this.drawn = key
@@ -244,7 +260,7 @@ export class Glide {
   close() {
     this.broken = true
     this.canvas.removeEventListener('webglcontextlost', this.fail)
-    this.queue.forEach(({ frame }) => frame.close())
+    this.queue.forEach((held) => this.painter.release(held))
     this.colours.close()
     this.distances.close()
     ;[...this.full.values(), ...this.spare, ...this.light.values(), ...this.depths, this.scratch].forEach((texture) => this.painter.drop(texture))

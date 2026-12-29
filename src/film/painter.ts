@@ -17,6 +17,24 @@ void main() {
   colour = texture(source, vec2(at.x, 1.0 - at.y));
 }`
 
+const LAYERS = `#version 300 es
+precision highp float;
+uniform sampler2D light, blue, red;
+uniform bool paired, grey;
+in vec2 at;
+out vec4 colour;
+void main() {
+  vec2 p = vec2(at.x, 1.0 - at.y);
+  float y = (texture(light, p).r * 255.0 - 16.0) / 219.0;
+  if (grey) {
+    colour = vec4(vec3(y), 1.0);
+    return;
+  }
+  vec4 first = texture(blue, p);
+  vec2 c = (vec2(first.r, paired ? first.g : texture(red, p).r) * 255.0 - 128.0) / 224.0;
+  colour = vec4(y + 1.5748 * c.y, y - 0.1873 * c.x - 0.4681 * c.y, y + 1.8556 * c.x, 1.0);
+}`
+
 const MOVE = `#version 300 es
 precision highp float;
 uniform sampler2D before, after, beforeDepth, afterDepth;
@@ -86,6 +104,16 @@ void main() {
   else colour = vec4(mix(pick(before, a.xy), pick(after, b.xy), share), 1.0);
 }`
 
+export interface Held {
+  index: number
+  frame?: VideoFrame
+  bytes?: Uint8Array
+  layout?: PlaneLayout[]
+  paired?: boolean
+  width: number
+  height: number
+}
+
 export interface Layer {
   index: number
   picture: WebGLTexture
@@ -96,6 +124,10 @@ type Program = { program: WebGLProgram; spot: (name: string) => WebGLUniformLoca
 export class Painter {
   readonly chip: string
   private readonly copy: Program
+  private readonly layers: Program
+  private readonly planes = new Map<string, WebGLTexture>()
+  private readonly bins: Uint8Array[] = []
+  private raw = false
   private readonly move: Program
   private readonly frame: WebGLFramebuffer
   private readonly bare: WebGLVertexArrayObject
@@ -103,6 +135,7 @@ export class Painter {
 
   constructor(private readonly gl: WebGL2RenderingContext) {
     this.copy = this.build(COPY)
+    this.layers = this.build(LAYERS)
     this.move = this.build(MOVE)
     this.frame = gl.createFramebuffer()!
     this.bare = gl.createVertexArray()!
@@ -131,7 +164,7 @@ export class Painter {
     }
   }
 
-  texture(width: number, height: number, grey = false): WebGLTexture {
+  texture(width: number, height: number, grey = false, pair = false): WebGLTexture {
     const gl = this.gl
     const texture = gl.createTexture()!
     gl.bindTexture(gl.TEXTURE_2D, texture)
@@ -139,16 +172,105 @@ export class Painter {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
-    if (grey) gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, width, height, 0, gl.RED, gl.UNSIGNED_BYTE, null)
+    if (pair) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG8, width, height, 0, gl.RG, gl.UNSIGNED_BYTE, null)
+    else if (grey) gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, width, height, 0, gl.RED, gl.UNSIGNED_BYTE, null)
     else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null)
     return texture
   }
 
-  fill(texture: WebGLTexture, frame: VideoFrame) {
+  get loading() {
+    return this.raw ? 'layers' : 'direct'
+  }
+
+  private canUnpack(frame: VideoFrame) {
+    return (frame.format === 'I420' || frame.format === 'NV12') && frame.colorSpace.fullRange !== true
+  }
+
+  async hold(frame: VideoFrame, raw = this.raw): Promise<Held> {
+    const { width, height } = frame.visibleRect!
+    const held: Held = { index: frame.timestamp, width, height }
+    if (!raw || !this.canUnpack(frame)) return { ...held, frame }
+    const size = frame.allocationSize()
+    const spare = this.bins.findIndex((bin) => bin.length === size)
+    const bytes = spare < 0 ? new Uint8Array(size) : this.bins.splice(spare, 1)[0]
+    const layout = await frame.copyTo(bytes)
+    const paired = frame.format === 'NV12'
+    frame.close()
+    return { ...held, bytes, layout, paired }
+  }
+
+  release(held: Held) {
+    held.frame?.close()
+    if (held.bytes && this.bins.length < 16) this.bins.push(held.bytes)
+    held.frame = undefined
+    held.bytes = undefined
+  }
+
+  private plane(slot: number, held: Held, i: number, width: number, height: number, pair: boolean) {
     const gl = this.gl
-    gl.activeTexture(gl.TEXTURE0)
-    gl.bindTexture(gl.TEXTURE_2D, texture)
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, frame)
+    const name = `${i}|${width}|${pair}`
+    gl.activeTexture(gl.TEXTURE0 + slot)
+    const known = this.planes.get(name)
+    if (known) gl.bindTexture(gl.TEXTURE_2D, known)
+    else this.planes.set(name, this.texture(width, height, true, pair))
+    const { offset, stride } = held.layout![i]
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1)
+    gl.pixelStorei(gl.UNPACK_ROW_LENGTH, pair ? stride / 2 : stride)
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, width, height, pair ? gl.RG : gl.RED, gl.UNSIGNED_BYTE, held.bytes!, offset)
+    gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0)
+  }
+
+  fill(texture: WebGLTexture, held: Held, grey = false) {
+    const gl = this.gl
+    if (held.frame) {
+      gl.activeTexture(gl.TEXTURE0)
+      gl.bindTexture(gl.TEXTURE_2D, texture)
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, held.frame)
+      return
+    }
+    const { width, height, paired } = held
+    this.plane(0, held, 0, width, height, false)
+    const light = this.planes.get(`0|${width}|false`)!
+    for (const unit of [gl.TEXTURE1, gl.TEXTURE2]) {
+      gl.activeTexture(unit)
+      gl.bindTexture(gl.TEXTURE_2D, light)
+    }
+    if (!grey) {
+      this.plane(1, held, 1, width / 2, height / 2, paired!)
+      if (!paired) this.plane(2, held, 2, width / 2, height / 2, false)
+    }
+    this.target(texture, width, height)
+    const { program, spot } = this.layers
+    gl.useProgram(program)
+    gl.bindVertexArray(this.bare)
+    gl.uniform1i(spot('light'), 0)
+    gl.uniform1i(spot('blue'), 1)
+    gl.uniform1i(spot('red'), 2)
+    gl.uniform1i(spot('paired'), paired ? 1 : 0)
+    gl.uniform1i(spot('grey'), grey ? 1 : 0)
+    gl.drawArrays(gl.TRIANGLES, 0, 3)
+  }
+
+  async pickLoading(frame: VideoFrame, texture: WebGLTexture) {
+    if (!this.canUnpack(frame)) return
+    const spent = [Infinity, Infinity]
+    for (let turn = 0; turn < 6; turn++) {
+      const raw = turn % 2 === 1
+      const copy = frame.clone()
+      const begun = performance.now()
+      const held = await this.hold(copy, raw)
+      this.fill(texture, held)
+      this.settle(texture)
+      spent[turn % 2] = Math.min(spent[turn % 2], performance.now() - begun)
+      this.release(held)
+    }
+    this.raw = spent[1] < spent[0]
+  }
+
+  private settle(texture: WebGLTexture) {
+    const gl = this.gl
+    this.target(texture, 1, 1)
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4))
   }
 
   shrink(from: WebGLTexture, to: WebGLTexture, width: number, height: number) {
