@@ -1,7 +1,3 @@
-.story--film {
-  height: 335vh;
-}
-
 .film,
 .film-let-in,
 .film img,
@@ -19,7 +15,8 @@
 
 .film > img + canvas,
 .film > canvas ~ img,
-.film-let-in {
+.film-let-in,
+.film .film-players {
   opacity: 0;
 }
 
@@ -52,4 +49,11 @@
   font: 13px/1.5 ui-monospace, Consolas, monospace;
   white-space: pre-wrap;
   user-select: text;
+}
+
+.film .film-players {
+  inset: 0 auto auto 0;
+  width: auto;
+  height: auto;
+  transform-origin: 0 0;
 }

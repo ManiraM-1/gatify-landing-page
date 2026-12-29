@@ -40,6 +40,21 @@ function toPose(v: number[]): Pose {
 
 export const KEYS: Key[] = data.keys.map(([at, near, ...pose]) => ({ at, near, pose: toPose(pose) }))
 
+export const GONE = 1
+export const LIT = 2
+
+export interface Scene {
+  name: string
+  from: number
+  to: number
+  pictures: number[][]
+  depths: number[][]
+}
+
+export const SCENES: Scene[] = data.scenes
+export const GATE_AT = data.stops[0]
+export const COURT_AT = data.stops[1]
+
 export function poseAt(position: number): Pose {
   const at = Math.min(LAST, Math.max(0, position)) * data.fine
   const from = Math.min(Math.floor(at), LAST * data.fine - 1)
@@ -76,4 +91,10 @@ export function shiftFrom(target: Pose, { pose, near }: Key): Shift {
 export function project(pose: Pose, point: Vector): [number, number] {
   const [x, y, depth] = toScreen(pose, point.map((value, i) => value - pose.eye[i]) as Vector)
   return [x / depth, y / depth]
+}
+
+export function planted(from: Pose, to: Pose, [u, v]: [number, number], height: number): [number, number] {
+  const sight = ray(from, u, v, 1)
+  const reach = (height - from.eye[2]) / sight[2]
+  return project(to, from.eye.map((value, i) => value + sight[i] * reach) as Vector)
 }

@@ -1,72 +1,18 @@
-import { KEYS } from './camera'
-import { CODEC, streamFrames } from './ivf'
-import { Painter, type Depth, type Picture, type Unpacked } from './painter'
+import { GONE, KEYS, LIT, SCENES, type Scene } from './camera'
+import type { FilmKind, FilmPart, FromWorker, ToWorker } from './messages'
+import code from './unpack.worker?worker&url'
+import { Painter, type Depth, type Picture, type Side } from './painter'
 
-const WAITING = 8
-const SPEND = 7
+const SPEND = 6
 
-type Taker = (unpacked: Unpacked) => void
+export interface FilmFiles {
+  picture: string
+  depth: string
+}
 
-class Unpacking {
-  decoded = 0
-  private readonly decoder: VideoDecoder
-  private readonly frames: Uint8Array[] = []
-  private readonly ready: Unpacked[] = []
-  private sent = 0
-  private taken = 0
-  private ended = false
-
-  constructor(
-    url: string,
-    private readonly painter: Painter,
-    fail: () => void,
-  ) {
-    this.decoder = new VideoDecoder({
-      output: async (frame) => {
-        this.decoded += 1
-        this.ready.push(await this.painter.unpack(frame))
-        this.feed()
-      },
-      error: fail,
-    })
-    this.decoder.configure({ codec: CODEC, optimizeForLatency: true })
-    streamFrames(url, (frame) => {
-      this.frames.push(frame)
-      this.feed()
-    }).then(() => {
-      this.ended = true
-      this.feed()
-    }, fail)
-  }
-
-  get done() {
-    return this.taken === KEYS.length
-  }
-
-  private feed() {
-    if (this.decoder.state !== 'configured') return
-    while (this.sent < this.frames.length && this.sent - this.taken < WAITING) {
-      const type = this.sent === 0 ? 'key' : 'delta'
-      this.decoder.decode(new EncodedVideoChunk({ type, timestamp: this.sent, data: this.frames[this.sent] }))
-      this.sent += 1
-      if (this.ended && this.sent === this.frames.length) this.decoder.flush().catch(() => undefined)
-    }
-  }
-
-  take(use: Taker) {
-    const at = this.ready.findIndex((unpacked) => unpacked.index === this.taken)
-    if (at < 0) return false
-    use(this.ready.splice(at, 1)[0])
-    this.taken += 1
-    if (this.done) this.close()
-    else this.feed()
-    return true
-  }
-
-  close() {
-    this.ready.splice(0).forEach(({ frame }) => frame?.close())
-    if (this.decoder.state !== 'closed') this.decoder.close()
-  }
+export interface Mood {
+  gone: boolean
+  lit: number
 }
 
 export interface Work {
@@ -77,46 +23,162 @@ export interface Work {
   uploads: number
 }
 
+function startWorker(heard: (message: FromWorker) => void, fail: () => void): { send: (message: ToWorker) => void; stop: () => void } {
+  const waiting: ToWorker[] = []
+  let worker: Worker | null = null
+  let ready = false
+  let stopped = false
+  let copied = false
+  const listen = (next: Worker) => {
+    worker = next
+    next.onmessage = ({ data }: MessageEvent<FromWorker>) => {
+      if ('ready' in data) {
+        ready = true
+        waiting.splice(0).forEach((message) => next.postMessage(message))
+      } else heard(data)
+    }
+    next.onerror = () => (ready ? fail() : copy())
+  }
+  const copy = () => {
+    if (copied || stopped) return copied && !stopped ? fail() : undefined
+    copied = true
+    fetch(code)
+      .then((reply) => reply.blob())
+      .then((body) => {
+        if (stopped) return
+        listen(new Worker(URL.createObjectURL(new Blob([body], { type: 'text/javascript' })), { type: 'module' }))
+      })
+      .catch(fail)
+  }
+  try {
+    listen(new Worker(code, { type: 'module' }))
+  } catch {
+    copy()
+  }
+  return {
+    send: (message) => (ready ? worker!.postMessage(message) : waiting.push(message)),
+    stop: () => {
+      stopped = true
+      worker?.terminate()
+    },
+  }
+}
+
+class Film {
+  opened = 0
+  private readonly pictures = new Map<string, Picture>()
+  private readonly depths = new Map<string, Depth>()
+  private readonly parts: Record<FilmKind, FilmPart[]> = { picture: [], depth: [] }
+  private readonly given: Record<FilmKind, number> = { picture: 0, depth: 0 }
+  private readonly worker: ReturnType<typeof startWorker>
+  private readonly needs = new Map<number, number>()
+
+  constructor(
+    readonly scene: Scene,
+    files: FilmFiles,
+    private readonly painter: Painter,
+    fail: () => void,
+  ) {
+    for (const [key] of [...scene.pictures, ...scene.depths]) this.needs.set(key, (this.needs.get(key) ?? 0) + 1)
+    this.worker = startWorker((message) => {
+      if ('failed' in message) return fail()
+      if (!('part' in message)) return
+      this.opened += 1
+      this.parts[message.part.kind].push(message.part)
+    }, fail)
+    const full = (path: string) => new URL(path, document.baseURI).href
+    this.worker.send({ order: { picture: full(files.picture), depth: full(files.depth), packed: painter.packs, places: scene.pictures.map(([, , ...place]) => place) } })
+  }
+
+  get total() {
+    return this.scene.pictures.length + this.scene.depths.length
+  }
+
+  get stored() {
+    return this.given.picture + this.given.depth
+  }
+
+  get done() {
+    return this.stored === this.total
+  }
+
+  ready(key: number) {
+    return this.needs.get(key) === 0
+  }
+
+  private keep(kind: FilmKind) {
+    const part = this.parts[kind].shift()
+    if (!part) return false
+    const list = kind === 'picture' ? this.scene.pictures : this.scene.depths
+    const [key, flags] = list[part.index]
+    const name = `${key}|${flags}`
+    if (kind === 'picture') this.pictures.set(name, this.painter.keepPicture(part, list[part.index].slice(2)))
+    else this.depths.set(name, this.painter.keepDepth(part))
+    this.given[kind] += 1
+    this.needs.set(key, this.needs.get(key)! - 1)
+    this.worker.send({ taken: kind })
+    if (this.done) this.worker.stop()
+    return true
+  }
+
+  load(until: number, most: number) {
+    let count = 0
+    while (count < most && performance.now() < until && (this.keep('depth') || this.keep('picture'))) count += 1
+    return count
+  }
+
+  side(key: number, gone: boolean): Side {
+    const other = gone ? this.pictures.get(`${key}|${GONE}`) : undefined
+    return {
+      key: KEYS[key],
+      whole: this.pictures.get(`${key}|0`)!,
+      other,
+      lit: (other && this.pictures.get(`${key}|${GONE | LIT}`)) ?? this.pictures.get(`${key}|${LIT}`),
+      depth: (gone ? this.depths.get(`${key}|${GONE}`) : undefined) ?? this.depths.get(`${key}|0`)!,
+    }
+  }
+
+  close() {
+    this.worker.stop()
+    ;[...this.parts.picture, ...this.parts.depth].forEach(({ frame }) => frame?.close())
+    this.pictures.forEach(({ light, tint }) => [light, tint].forEach((plane) => this.painter.drop(plane)))
+    this.depths.forEach(({ cells, bounds }) => [cells, bounds].forEach((plane) => this.painter.drop(plane)))
+  }
+}
+
 export class Glide {
   broken = false
+  low = 0
+  high = 0
   private readonly painter: Painter
-  private readonly colours: Unpacking
-  private readonly distances: Unpacking
-  private readonly pictures: Picture[] = []
-  private readonly depths: Depth[] = []
+  private readonly films: (Film | null)[] = SCENES.map(() => null)
   private readonly begun = performance.now()
   private seconds = 0
-  private drawn = -1
+  private drawn = ''
   private room: [number, number] = [1920, 1080]
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
-    colours: string,
-    distances: string,
+    private readonly files: FilmFiles[],
   ) {
     const gl = canvas.getContext('webgl2', { alpha: false, antialias: false, depth: false, powerPreference: 'high-performance' })
     if (!gl) throw new Error('This browser has no WebGL 2')
     canvas.addEventListener('webglcontextlost', this.lost)
     this.painter = new Painter(gl)
-    this.distances = new Unpacking(distances, this.painter, this.fail)
-    this.colours = new Unpacking(colours, this.painter, this.fail)
   }
 
   get chip() {
     return this.painter.chip
   }
 
-  get reach() {
-    const whole = Math.min(this.pictures.length, this.depths.length)
-    return this.broken || whole < 2 ? 0 : KEYS[whole - 1].at
-  }
-
   get work(): Work {
+    const films = this.films.filter((film) => film !== null)
+    const total = films.reduce((sum, film) => sum + film.total, 0)
     return {
-      loaded: Math.min(this.pictures.length, this.depths.length) / KEYS.length,
+      loaded: total ? films.reduce((sum, film) => sum + film.stored, 0) / total : 0,
       seconds: this.seconds || (performance.now() - this.begun) / 1000,
       megabytes: this.painter.held / 1e6,
-      decodes: this.colours.decoded + this.distances.decoded,
+      decodes: films.reduce((sum, film) => sum + film.opened, 0),
       uploads: this.painter.uploads,
     }
   }
@@ -130,44 +192,75 @@ export class Glide {
     this.broken = true
   }
 
-  private load() {
-    if (this.seconds) return
+  private filmOf(key: number) {
+    return this.films[SCENES.findIndex(({ from, to }) => key >= from && key <= to)]
+  }
+
+  private ready(key: number) {
+    return this.filmOf(key)?.ready(key) ?? false
+  }
+
+  private arrange(position: number, moving: boolean) {
+    const here = SCENES.findIndex(({ to }) => position <= KEYS[to].at)
+    SCENES.forEach((scene, i) => {
+      const film = this.films[i]
+      const near = Math.abs(i - here) <= 1
+      if (film && !near) {
+        film.close()
+        this.films[i] = null
+      }
+      const settled = i === here || this.films[here]?.done
+      if (!film && near && settled) this.films[i] = new Film(scene, this.files[i], this.painter, this.fail)
+    })
+    const own = this.films[here]
     const until = performance.now() + SPEND
-    do {
-      const depth = this.distances.take((unpacked) => this.depths.push(this.painter.keepDepth(unpacked)))
-      const picture = this.colours.take((unpacked) => this.pictures.push(this.painter.keepPicture(unpacked)))
-      if (!depth && !picture) break
-    } while (performance.now() < until)
-    if (!this.colours.done || !this.distances.done) return
-    this.painter.tidy()
-    this.seconds = (performance.now() - this.begun) / 1000
+    if (own && !own.done) own.load(until, moving ? 2 : 12)
+    else this.films.find((film) => film && !film.done)?.load(until, moving ? 1 : 2)
+    if (!this.seconds && this.films.every((film, i) => film?.done || Math.abs(i - here) > 1)) this.seconds = (performance.now() - this.begun) / 1000
+  }
+
+  private measure(position: number) {
+    let key = KEYS.findIndex(({ at }) => at > position) - 1
+    if (key < 0) key = KEYS.length - 2
+    if (!this.ready(key) || !this.ready(key + 1)) {
+      const other = KEYS[key].at === position && key > 0 && this.ready(key) && this.ready(key - 1) ? key - 1 : -1
+      if (other < 0) {
+        this.low = this.high = -1
+        return -1
+      }
+      key = other
+    }
+    let first = key
+    let last = key + 1
+    while (first > 0 && this.ready(first - 1)) first -= 1
+    while (last < KEYS.length - 1 && this.ready(last + 1)) last += 1
+    this.low = KEYS[first].at
+    this.high = KEYS[last].at
+    return key
   }
 
   fit(width: number, height: number) {
     this.room = [width, height]
-    this.drawn = -1
+    this.drawn = ''
   }
 
-  tick(position: number): boolean {
+  tick(position: number, moving: boolean, { gone, lit }: Mood, hidden: boolean): boolean {
     if (this.broken) return false
-    this.load()
-    if (this.broken || this.reach === 0 || position > this.reach) return false
-    if (position === this.drawn) return true
+    this.arrange(position, moving)
+    const before = this.measure(position)
+    if (before < 0 || this.broken) return false
+    const name = `${position}|${gone}|${lit}`
+    if (hidden || name === this.drawn) return true
     this.painter.fit(...this.room)
-    let before = 0
-    while (before < KEYS.length - 2 && KEYS[before + 1].at <= position) before += 1
-    this.painter.draw(position, this.pictures, this.depths, before)
-    this.drawn = position
+    this.painter.draw(position, this.filmOf(before)!.side(before, gone), this.filmOf(before + 1)!.side(before + 1, gone), lit)
+    this.drawn = name
     return true
   }
 
   close() {
     this.broken = true
     this.canvas.removeEventListener('webglcontextlost', this.lost)
-    this.colours.close()
-    this.distances.close()
+    this.films.forEach((film) => film?.close())
     this.painter.tidy()
-    this.pictures.forEach(({ light, tint }) => [light, tint].forEach((plane) => this.painter.drop(plane)))
-    this.depths.forEach(({ cells, bounds }) => [cells, bounds].forEach((plane) => this.painter.drop(plane)))
   }
 }

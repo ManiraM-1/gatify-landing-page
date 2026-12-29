@@ -1,35 +1,47 @@
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import { useDemo } from '../demo/DemoContext'
 import { sceneLabel } from '../demo/wording'
-import { LAST, poseAt, project } from './camera'
-import { Glide } from './glide'
+import { COURT_AT, GATE_AT, poseAt, project } from './camera'
+import { Glide, type FilmFiles } from './glide'
 import { canDecode } from './ivf'
 import { useReadout } from './readout'
+import { Rally } from './rally'
 import { Reel } from './reel'
 
-const GLIDE = '/film/glide.ivf'
-const DEPTH = '/film/depth.ivf'
-const LET_IN = '/film/let-in.ivf'
-const LET_IN_SHAPE = '/film/let-in-shape.webp'
+const BASE = import.meta.env.BASE_URL
+
+const FILES: FilmFiles[] = [
+  { picture: `${BASE}film/glide.ivf`, depth: `${BASE}film/depth.ivf` },
+  { picture: `${BASE}film/court.ivf`, depth: `${BASE}film/court-depth.ivf` },
+]
+const LET_IN = `${BASE}film/let-in.ivf`
+const RALLY = `${BASE}film/rally.ivf`
+const RALLY_SHAPE = `${BASE}film/rally-shape.webp`
+const LET_IN_SHAPE = `${BASE}film/let-in-shape.webp`
 const LET_IN_FPS = 30
 const VAN: [number, number, number] = [-5.7, -49.3, 2.25]
-const STEP = 0.00002
+const COURT: [number, number, number] = [-28.6, -16.8, 2]
+const STOPS = [0, GATE_AT, COURT_AT]
+const STEP = 0.0024
+const NEAR = 0.06
+const START_AGAIN = GATE_AT * 0.8
 const PART = { left: 768, top: 200, width: 672, height: 880 }
 const SHAPE = { columns: 20, width: 84, height: 110, gap: 1 }
 const WIDTH = 1920
 const HEIGHT = 1080
-const AT_GATE = 0.9995
 
 interface Films {
   glide: Glide
   letIn?: Reel
   shape?: ImageBitmap
+  rally?: Rally
 }
 
 interface Props {
   progress: RefObject<number>
   running: boolean
   still: boolean
+  chapter: number
   toGate: () => void
 }
 
@@ -45,15 +57,27 @@ const settle = (value: number, target: number, delta: number) => {
   return Math.abs(target - next) < 0.004 ? target : next
 }
 
+const strike = (seconds: number) => {
+  const beats = [[0, 0], [0.07, 0.55], [0.13, 0.15], [0.22, 0.8], [0.3, 0.45], [0.7, 1]]
+  const next = beats.findIndex(([at]) => at > seconds)
+  if (next < 0) return 1
+  const [from, a] = beats[next - 1]
+  const [to, b] = beats[next]
+  return a + ((b - a) * (seconds - from)) / (to - from)
+}
+
 const fade = (from: number, to: number, value: number) => Math.min(1, Math.max(0, (value - from) / (to - from)))
 
-export function GateFilm({ progress, running, still, toGate }: Props) {
+export function GateFilm({ progress, running, still, chapter, toGate }: Props) {
   const { state, dispatch } = useDemo()
   const canvas = useRef<HTMLCanvasElement>(null)
   const wide = useRef<HTMLImageElement>(null)
   const gate = useRef<HTMLImageElement>(null)
+  const court = useRef<HTMLImageElement>(null)
+  const courtLit = useRef<HTMLImageElement>(null)
   const letInView = useRef<HTMLDivElement>(null)
   const moving = useRef<HTMLCanvasElement>(null)
+  const players = useRef<HTMLCanvasElement>(null)
   const label = useRef<HTMLDivElement>(null)
   const films = useRef<Films | null>(null)
   const able = useRef(!still)
@@ -61,7 +85,9 @@ export function GateFilm({ progress, running, still, toGate }: Props) {
   const [attempt, setAttempt] = useState(0)
   const phase = useRef(state.gate)
   phase.current = state.gate
-  const text = sceneLabel(0, state)
+  const booked = useRef(state.courtSlot !== null)
+  booked.current = state.courtSlot !== null
+  const text = sceneLabel(chapter, state)
   const { note, panel } = useReadout()
 
   useEffect(() => {
@@ -82,7 +108,7 @@ export function GateFilm({ progress, running, still, toGate }: Props) {
         if (!open) return
         able.current = yes
         if (!yes) return
-        const glide = new Glide(box, GLIDE, DEPTH)
+        const glide = new Glide(box, FILES)
         films.current = { glide }
         watcher.observe(box)
         setLive(true)
@@ -90,6 +116,9 @@ export function GateFilm({ progress, running, still, toGate }: Props) {
         if (!open) return letIn.close()
         letIn.play(0)
         films.current = { glide, letIn, shape }
+        const rally = await Rally.load(players.current!, RALLY, loadPicture(RALLY_SHAPE))
+        if (!open) return rally.close()
+        films.current = { ...films.current, rally }
       })
       .catch(() => {
         if (open && !films.current) able.current = false
@@ -100,6 +129,7 @@ export function GateFilm({ progress, running, still, toGate }: Props) {
       box.removeEventListener('webglcontextrestored', again)
       films.current?.glide.close()
       films.current?.letIn?.close()
+      films.current?.rally?.close()
       films.current = null
       setLive(false)
     }
@@ -124,6 +154,9 @@ export function GateFilm({ progress, running, still, toGate }: Props) {
     let layered = -1
     let crispWide = 1
     let crispGate = 0
+    let crispCourt = 0
+    let lit = booked.current ? 1 : 0
+    let struck = lit ? 9 : 0
 
     const drawMoving = (reel: Reel, shape: ImageBitmap, wanted: number) => {
       const shot = reel.play(wanted)
@@ -159,18 +192,19 @@ export function GateFilm({ progress, running, still, toGate }: Props) {
       }
       last = now
       const glide = films.current?.glide
-      const reach = glide ? glide.reach / LAST : 0
-      const following = !still && able.current && !glide?.broken && shown <= reach
-      const wanted = following ? Math.min(progress.current, reach) : progress.current
+      const loaded = glide !== undefined && glide.high >= 0
+      const waiting = !still && able.current && !glide?.broken && (loaded ? shown >= glide.low && shown <= glide.high : shown === 0)
+      const wanted = waiting ? Math.min(Math.max(progress.current, loaded ? glide.low : 0), loaded ? glide.high : 0) : progress.current
       const gap = wanted - shown
-      shown = still ? Math.round(wanted) : Math.abs(gap) < STEP ? wanted : shown + gap * (1 - Math.exp(-delta * 9))
+      shown = still ? STOPS.reduce((best, stop) => (Math.abs(stop - wanted) < Math.abs(best - wanted) ? stop : best)) : Math.abs(gap) < STEP ? wanted : shown + gap * (1 - Math.exp(-delta * 9))
 
-      const arrived = shown > AT_GATE
+      const arrived = Math.abs(shown - GATE_AT) < NEAR
       const letIn = films.current?.letIn
       const seconds = letIn ? letIn.length / LET_IN_FPS : 0
       const opening = phase.current === 'entering' || (phase.current === 'done' && clock > 0 && clock < seconds)
       const past = !opening && (phase.current === 'done' || phase.current === 'leaving')
-      if (past && shown < 0.8) dispatch({ type: 'startAgain' })
+      if (past && shown < START_AGAIN) dispatch({ type: 'startAgain' })
+      if (opening && shown > GATE_AT + 1) clock = Math.max(clock, seconds || 9)
       if (opening && arrived) clock = Math.min(clock + delta, seconds || 9)
       if (phase.current === 'waiting' || phase.current === 'arriving') clock = 0
 
@@ -187,31 +221,45 @@ export function GateFilm({ progress, running, still, toGate }: Props) {
       cover = cut ? 1 : cover + ((covering ? 1 : 0) - cover) * (1 - Math.exp(-delta * 14))
 
       const scrolling = Math.abs(gap) >= STEP
+      if (booked.current) {
+        struck += delta
+        lit = strike(struck)
+      } else {
+        struck = 0
+        lit = lit < 0.01 ? 0 : lit * Math.exp(-delta * 9)
+      }
+      const gone = phase.current === 'done' || phase.current === 'leaving' || (phase.current === 'entering' && shown > GATE_AT)
       const hidden = cover === 1 && arrived
-      const ready = glide !== undefined && (hidden ? glide.reach > 0 : glide.tick(shown * LAST))
-      note({ now, spent, moving: scrolling && wasScrolling, position: shown * LAST, ready, letIn: opening ? layered : -1, refresh, glide })
+      const ready = glide !== undefined && glide.tick(shown, scrolling, { gone, lit }, hidden)
+      note({ now, spent, moving: scrolling && wasScrolling, position: shown, ready, letIn: opening ? layered : -1, refresh, glide })
       wasScrolling = scrolling
 
       alive = ready ? Math.min(1, alive + delta * 5) : 0
       canvas.current!.style.opacity = String(alive)
       if (ready) {
-        crispWide = settle(crispWide, shown < 0.0005 ? 1 : 0, delta)
-        crispGate = settle(crispGate, shown > 0.9995 ? 1 : 0, delta)
+        crispWide = settle(crispWide, shown < NEAR ? 1 : 0, delta)
+        crispGate = settle(crispGate, arrived && !gone ? 1 : 0, delta)
+        crispCourt = settle(crispCourt, shown > COURT_AT - NEAR ? 1 : 0, delta)
       } else {
         crispWide = 1
-        crispGate = fade(0, 1, shown)
+        crispGate = fade(0, GATE_AT, shown)
+        crispCourt = fade(GATE_AT, COURT_AT, shown)
       }
       wide.current!.style.opacity = String(crispWide)
       gate.current!.style.opacity = String(crispGate)
+      court.current!.style.opacity = String(crispCourt)
+      courtLit.current!.style.opacity = String(crispCourt === 1 ? lit : crispCourt * lit)
       letInView.current!.style.opacity = String(cover < 0.004 ? 0 : cover > 0.996 ? 1 : cover)
 
       const box = canvas.current!
+      films.current?.rally?.tick(shown, lit, delta, box.offsetWidth, box.offsetHeight)
       const scale = Math.max(box.offsetWidth / WIDTH, box.offsetHeight / HEIGHT)
-      const spot = project(poseAt(shown * LAST), VAN)
+      const spot = project(poseAt(shown), shown > (GATE_AT + COURT_AT) / 2 ? COURT : VAN)
       const x = (spot[0] - 0.5) * WIDTH * scale + box.offsetWidth / 2
       const y = (spot[1] - 0.5) * HEIGHT * scale + box.offsetHeight / 2
       label.current!.style.transform = `translate(${x}px, ${y}px)`
-      label.current!.style.opacity = phase.current === 'waiting' || phase.current === 'arriving' ? '1' : '0'
+      const atGate = shown < GATE_AT + 6 && (phase.current === 'waiting' || phase.current === 'arriving')
+      label.current!.style.opacity = atGate || shown > COURT_AT - 4 ? '1' : '0'
     }
     request = requestAnimationFrame(draw)
     return () => cancelAnimationFrame(request)
@@ -220,13 +268,16 @@ export function GateFilm({ progress, running, still, toGate }: Props) {
   return (
     <>
       <div className="film" data-live={live}>
-        <img ref={wide} src="/film/wide.webp" width={2560} height={1440} fetchPriority="high" alt="A gated community at dusk seen from above, with three towers, courts, a pool and the main gate" />
+        <img ref={wide} src={`${BASE}film/wide.webp`} width={2560} height={1440} fetchPriority="high" alt="A gated community at dusk seen from above, with three towers, courts, a pool and the main gate" />
         <canvas ref={canvas} width={WIDTH} height={HEIGHT} aria-hidden="true" />
-        <img ref={gate} src="/film/gate.webp" width={2560} height={1440} alt="" />
+        <img ref={gate} src={`${BASE}film/gate.webp`} width={2560} height={1440} alt="" />
         <div className="film-let-in" ref={letInView}>
-          <img src="/film/inside.webp" width={2560} height={1440} alt="" />
+          <img src={`${BASE}film/inside.webp`} width={2560} height={1440} alt="" />
           <canvas ref={moving} width={WIDTH} height={HEIGHT} aria-hidden="true" />
         </div>
+        <img ref={court} src={`${BASE}film/court.webp`} width={2560} height={1440} alt="" />
+        <img ref={courtLit} src={`${BASE}film/court-lit.webp`} width={2560} height={1440} alt="" />
+        <canvas className="film-players" ref={players} width={Rally.width} height={Rally.height} aria-hidden="true" />
       </div>
       <div className="scene-label" ref={label} aria-hidden="true">
         <span>{text}</span>

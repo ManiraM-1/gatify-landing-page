@@ -17,7 +17,10 @@ export class Reel {
   private at = 0
   private closed = false
 
-  private constructor(private readonly frames: Uint8Array[]) {
+  private constructor(
+    private readonly frames: Uint8Array[],
+    private readonly loops: boolean,
+  ) {
     this.length = frames.length
     this.decoder = new VideoDecoder({
       output: (frame) => void this.store(frame, this.round),
@@ -26,8 +29,8 @@ export class Reel {
     this.decoder.configure({ codec: CODEC, optimizeForLatency: true })
   }
 
-  static async load(url: string): Promise<Reel> {
-    return new Reel(await readFrames(url))
+  static async load(url: string, loops = false): Promise<Reel> {
+    return new Reel(await readFrames(url), loops)
   }
 
   private async store(frame: VideoFrame, round: number) {
@@ -55,11 +58,12 @@ export class Reel {
     if (this.closed) return null
     if (wanted < this.at) this.rewind()
     this.at = wanted
-    const until = Math.min(this.length, wanted + AHEAD)
+    const until = this.loops ? wanted + AHEAD : Math.min(this.length, wanted + AHEAD)
     while (this.next < until) {
-      this.decoder.decode(new EncodedVideoChunk({ type: this.next === 0 ? 'key' : 'delta', timestamp: this.next, data: this.frames[this.next] }))
+      const place = this.next % this.length
+      this.decoder.decode(new EncodedVideoChunk({ type: place === 0 ? 'key' : 'delta', timestamp: this.next, data: this.frames[place] }))
       this.next += 1
-      if (this.next === this.length) this.decoder.flush().catch(() => undefined)
+      if (!this.loops && this.next === this.length) this.decoder.flush().catch(() => undefined)
     }
     let best = -1
     for (const index of this.pictures.keys()) if (index <= wanted && index > best) best = index
