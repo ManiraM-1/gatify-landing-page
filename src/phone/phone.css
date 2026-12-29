@@ -348,6 +348,10 @@
   min-height: 24px;
 }
 
+.notice .app-button + .panel-note {
+  margin-top: 12px;
+}
+
 .text-button {
   color: var(--blue);
   font-weight: 600;

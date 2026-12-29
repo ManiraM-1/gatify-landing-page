@@ -296,8 +296,10 @@ export function GateFilm({ progress, running, still, chapter, toGate }: Props) {
       const x = (spot[0] - 0.5) * WIDTH * scale + box.offsetWidth / 2
       const y = (spot[1] - 0.5) * HEIGHT * scale + box.offsetHeight / 2
       label.current!.style.transform = `translate(${x}px, ${y}px)`
-      const atGate = shown < GATE_AT + 6 && (phase.current === 'waiting' || phase.current === 'arriving')
-      label.current!.style.opacity = atGate || Math.abs(shown - COURT_AT) < 4 || Math.abs(shown - REPAIR_AT) < 4 || shown > NOTICE_AT - 4 ? '1' : '0'
+      const atGate = shown < GATE_AT + 6 && progress.current < (GATE_AT + COURT_AT) / 2 && (phase.current === 'waiting' || phase.current === 'arriving')
+      const caughtUp = Math.abs(progress.current - shown) < 12
+      const settled = Math.abs(shown - COURT_AT) < 4 || Math.abs(shown - REPAIR_AT) < 4 || shown > NOTICE_AT - 4
+      label.current!.style.opacity = atGate || (caughtUp && settled) ? '1' : '0'
     }
     request = requestAnimationFrame(draw)
     return () => cancelAnimationFrame(request)
