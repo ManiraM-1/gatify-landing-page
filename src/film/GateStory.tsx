@@ -4,7 +4,7 @@ import { PhoneFrame } from '../phone/PhoneFrame'
 import { ResidentApp } from '../phone/ResidentApp'
 import { CHAPTERS, type ScreenName } from '../story/chapters'
 import { useReducedMotion } from '../story/usePreference'
-import { COURT_AT, GATE_AT } from './camera'
+import { GATE_AT, STOPS } from './camera'
 import { GateFilm } from './GateFilm'
 import '../story/story.css'
 import './film.css'
@@ -12,18 +12,23 @@ import './film.css'
 const SPEED = 2 / GATE_AT
 const HOLD = 0.4
 const GLIDE_SECONDS = 2.6
-const NAMES = ['The gate', 'The court']
-const STEPS = CHAPTERS.slice(0, NAMES.length)
-const REST = [GATE_AT, COURT_AT]
-const LENGTH = COURT_AT * SPEED + HOLD * 2
+const NAMES = ['The gate', 'The court', 'Repairs', 'Notices']
+const STEPS = CHAPTERS.slice(0, STOPS.length)
+const LENGTH = STOPS[STOPS.length - 1] * SPEED + HOLD * STOPS.length
 
 const placeAt = (screens: number) => {
-  const gate = GATE_AT * SPEED
-  if (screens <= gate) return Math.max(0, screens) / SPEED
-  return Math.min(COURT_AT, GATE_AT + Math.max(0, screens - gate - HOLD) / SPEED)
+  let from = 0
+  for (const stop of STOPS) {
+    if (screens <= from + stop * SPEED) return Math.max(0, screens - from) / SPEED
+    from += HOLD
+    if (screens <= from + stop * SPEED) return stop
+  }
+  return STOPS[STOPS.length - 1]
 }
 
-const screensTo = (place: number) => place * SPEED + (place > GATE_AT ? HOLD : 0)
+const screensTo = (place: number) => place * SPEED + HOLD * STOPS.filter((stop) => stop < place).length
+
+const chapterAt = (place: number) => STOPS.findIndex((stop, i) => i === STOPS.length - 1 || place <= (stop + STOPS[i + 1]) / 2)
 
 export function GateStory() {
   const track = useRef<HTMLElement>(null)
@@ -40,7 +45,7 @@ export function GateStory() {
     const measure = () => {
       const box = element.getBoundingClientRect()
       progress.current = placeAt(-box.top / element.querySelector<HTMLElement>('.stage')!.offsetHeight)
-      setChapter(progress.current > (GATE_AT + COURT_AT) / 2 ? 1 : 0)
+      setChapter(chapterAt(progress.current))
       setVisible(box.bottom > 40)
     }
     const stop = () => cancelAnimationFrame(travelling.current)
@@ -90,7 +95,7 @@ export function GateStory() {
     (next: ScreenName) => {
       setScreen(next)
       const step = STEPS.findIndex((item) => item.screen === next)
-      if (step >= 0) travelTo(REST[step])
+      if (step >= 0) travelTo(STOPS[step])
     },
     [travelTo],
   )
@@ -123,7 +128,7 @@ export function GateStory() {
           </div>
           <div className="stage-foot">
             <ol>
-              {NAMES.map((name, index) => (
+              {NAMES.slice(0, STOPS.length).map((name, index) => (
                 <li key={name}>
                   <button type="button" aria-current={index === chapter ? 'step' : undefined} onClick={() => goToScreen(STEPS[index].screen)}>
                     {name}

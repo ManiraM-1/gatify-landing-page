@@ -1,6 +1,6 @@
 import data from './camera.json'
 
-type Vector = [number, number, number]
+export type Vector = [number, number, number]
 
 export interface Pose {
   eye: Vector
@@ -42,6 +42,7 @@ export const KEYS: Key[] = data.keys.map(([at, near, ...pose]) => ({ at, near, p
 
 export const GONE = 1
 export const LIT = 2
+export const FIXED = 4
 
 export interface Scene {
   name: string
@@ -54,6 +55,9 @@ export interface Scene {
 export const SCENES: Scene[] = data.scenes
 export const GATE_AT = data.stops[0]
 export const COURT_AT = data.stops[1]
+export const REPAIR_AT = data.stops[2]
+export const NOTICE_AT = data.stops[3]
+export const STOPS = data.stops
 
 export function poseAt(position: number): Pose {
   const at = Math.min(LAST, Math.max(0, position)) * data.fine

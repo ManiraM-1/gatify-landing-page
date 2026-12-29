@@ -1,4 +1,4 @@
-import { poseAt, rays, shiftFrom, type Key, type Pose } from './camera'
+import { poseAt, project, rays, shiftFrom, type Key, type Pose, type Vector } from './camera'
 import type { FilmPart } from './messages'
 import { COVER, outlines, POST_CELLS } from './posts'
 
@@ -53,16 +53,23 @@ void main() {
 
 const LOOK = (side: string) => `
 vec3 ${side}Look(vec2 p) {
-  bool shines = lit > 0.0 && within(${side}LitArea, p);
+  bool shines = glow > 0.0 && within(${side}LitArea, p);
+  bool changed = ${side}Share > 0.0 && within(${side}OtherArea, p);
+  bool both = shines && changed && ${side}Mends;
   vec3 shining = vec3(0.0);
   if (shines) {
     shining = pick(${side}Lit, ${side}LitTint, (p - ${side}LitArea.xy) / ${side}LitArea.zw, ${side}LitArea.zw * SIZE);
-    if (lit == 1.0) return shining;
+    if (glow == 1.0 && !both) return shining;
   }
-  vec3 plain = within(${side}OtherArea, p)
-    ? pick(${side}Other, ${side}OtherTint, (p - ${side}OtherArea.xy) / ${side}OtherArea.zw, ${side}OtherArea.zw * SIZE)
-    : pick(${side}Light, ${side}Tint, p, SIZE);
-  return shines ? mix(plain, shining, lit) : plain;
+  vec3 base = vec3(0.0);
+  if (!changed || both || ${side}Share < 1.0) base = pick(${side}Light, ${side}Tint, p, SIZE);
+  vec3 plain = base;
+  if (changed) {
+    vec3 other = pick(${side}Other, ${side}OtherTint, (p - ${side}OtherArea.xy) / ${side}OtherArea.zw, ${side}OtherArea.zw * SIZE);
+    plain = ${side}Share < 1.0 ? mix(base, other, ${side}Share) : other;
+  }
+  if (both) return plain + (shining - base) * glow;
+  return shines ? mix(plain, shining, glow) : plain;
 }`
 
 const FIND = `
@@ -142,11 +149,15 @@ precision highp float;
 uniform sampler2D beforeLight, beforeTint, afterLight, afterTint;
 uniform sampler2D beforeOther, beforeOtherTint, beforeLit, beforeLitTint, afterOther, afterOtherTint, afterLit, afterLitTint;
 uniform vec4 beforeOtherArea, beforeLitArea, afterOtherArea, afterLitArea;
-uniform float lit;
+uniform float lit, beforeShare, afterShare;
+uniform bool beforeMends, afterMends;
+uniform vec2 climb;
 in vec2 at;
 out vec4 colour;
 
 const float EDGE = 0.95;
+const float FLOORS = 14.0;
+const float SOFT = 0.16;
 const vec2 SIZE = vec2(1920.0, 1080.0);
 ${FIND}
 vec3 pick(sampler2D light, sampler2D tint, vec2 p, vec2 size) {
@@ -171,6 +182,15 @@ vec3 pick(sampler2D light, sampler2D tint, vec2 p, vec2 size) {
   return vec3(sum.x / sum.y, textureLod(tint, p, 0.0).rg);
 }
 
+float glow;
+
+float reach(float y) {
+  if (climb.x == climb.y) return lit;
+  float height = clamp((climb.x - y) / (climb.x - climb.y), 0.0, 1.0);
+  float level = floor(height * FLOORS) / FLOORS;
+  return clamp((lit * (1.0 + SOFT) - level) / SOFT, 0.0, 1.0);
+}
+
 bool within(vec4 area, vec2 p) {
   vec2 inside = step(area.xy, p) * step(p, area.xy + area.zw);
   return area.z > 0.0 && inside.x * inside.y > 0.0;
@@ -180,6 +200,7 @@ ${LOOK('before')}
 ${LOOK('after')}
 void main() {
   aim = view.xy + at * view.zw;
+  glow = reach(aim.y);
   vec4 a = find(beforeDepth, beforeBounds, beforePlane, beforeMove);
   vec4 b = find(afterDepth, afterBounds, afterPlane, afterMove);
   float side = share(a, b);
@@ -279,6 +300,8 @@ export interface Side {
   key: Key
   whole: Picture
   other?: Picture
+  share: number
+  mends: boolean
   lit?: Picture
   depth: Depth
 }
@@ -499,13 +522,13 @@ export class Painter {
     }
   }
 
-  draw(position: number, before: Side, after: Side, lit: number) {
+  draw(position: number, before: Side, after: Side, lit: number, climb: [Vector, Vector] | null) {
     const gl = this.gl
     const pose = poseAt(position)
     const { spot } = this.move
     gl.useProgram(this.move.program)
     const { textures, use } = this.sampler(this.move)
-    for (const [name, { whole, other, lit: shining, depth }] of [['before', before], ['after', after]] as const) {
+    for (const [name, { whole, other, share, mends, lit: shining, depth }] of [['before', before], ['after', after]] as const) {
       use(`${name}Light`, whole.light.texture)
       use(`${name}Tint`, whole.tint.texture)
       use(`${name}Depth`, depth.cells.texture)
@@ -515,15 +538,19 @@ export class Painter {
       use(`${name}Lit`, (shining ?? whole).light.texture)
       use(`${name}LitTint`, (shining ?? whole).tint.texture)
       gl.uniform4fv(spot(`${name}OtherArea`), other?.area ?? NOWHERE)
+      gl.uniform1f(spot(`${name}Share`), share)
+      gl.uniform1i(spot(`${name}Mends`), mends ? 1 : 0)
       gl.uniform4fv(spot(`${name}LitArea`), shining?.area ?? NOWHERE)
     }
     this.into(null, this.move, textures)
     this.aim(this.move, position, before, after, pose)
     gl.uniform1f(spot('lit'), lit)
+    const [low, high] = climb ? climb.map((point) => project(pose, point)[1]) : [0, 0]
+    gl.uniform2f(spot('climb'), low, high)
     gl.drawArrays(gl.TRIANGLES, 0, 3)
   }
 
-  drawPosts(position: number, before: Side, after: Side, lit: number, rows: [number, number], strength: number) {
+  drawPosts(position: number, before: Side, after: Side, lit: number, rows: [number, number], strength: (from: number, to: number) => number) {
     const gl = this.gl
     const pose = poseAt(position)
     const { spot } = this.post
@@ -541,13 +568,15 @@ export class Painter {
     gl.uniform3fv(spot('eye'), pose.eye)
     gl.uniform1f(spot('near'), before.key.near)
     gl.uniform1f(spot('lit'), lit)
-    gl.uniform1f(spot('strength'), strength)
     gl.uniform1i(spot('beforeRow'), rows[0])
     gl.uniform1i(spot('afterRow'), rows[1])
     gl.uniform2f(spot('pixels'), width, height)
     gl.enable(gl.BLEND)
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
-    for (const { index, box, low, high, bounds, sides } of outlines(pose, this.view, width, height)) {
+    for (const { index, from, to, box, low, high, bounds, sides } of outlines(pose, this.view, width, height)) {
+      const seen = strength(from, to)
+      if (seen === 0) continue
+      gl.uniform1f(spot('strength'), seen)
       gl.uniform1i(spot('box'), box ? 1 : 0)
       gl.uniform1i(spot('column'), index * POST_CELLS)
       gl.uniform3fv(spot('low'), low)

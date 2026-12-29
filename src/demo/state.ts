@@ -35,6 +35,7 @@ export type DemoAction =
   | { type: 'cancelCourt' }
   | { type: 'light'; phase: LightPhase }
   | { type: 'readNotice' }
+  | { type: 'unreadNotice' }
   | { type: 'chooseGuest'; guest: string }
   | { type: 'createPass'; code: string }
   | { type: 'admitPass' }
@@ -95,6 +96,8 @@ export function demoReducer(state: DemoState, action: DemoAction): DemoState {
       return { ...state, light: action.phase }
     case 'readNotice':
       return { ...state, noticeRead: true }
+    case 'unreadNotice':
+      return { ...state, noticeRead: false }
     case 'chooseGuest':
       return { ...state, guest: action.guest }
     case 'createPass':

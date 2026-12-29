@@ -17,7 +17,7 @@ export function HelpScreen() {
     <>
       <header className="app-head">
         <p>Repairs</p>
-        <strong>Street light 14 is out</strong>
+        <strong>{state.light === 'fixed' ? 'Street light 14 is fixed' : 'Street light 14 is out'}</strong>
       </header>
       <section className="app-panel" aria-live="polite">
         {state.light === 'broken' ? (

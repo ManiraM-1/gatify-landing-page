@@ -10,10 +10,16 @@ interface Shape {
   high: number | number[]
   wide?: number
   thin?: number
+  from?: number
+  to?: number
+  under?: boolean
+  head?: boolean
 }
 
 export interface Outline {
   index: number
+  from: number
+  to: number
   box: boolean
   low: number[]
   high: number[]
@@ -67,7 +73,12 @@ function corners({ box, at, low, high, wide = 0, thin = 0 }: Shape, pose: Pose):
 
 export function outlines(pose: Pose, view: number[], width: number, height: number): Outline[] {
   const found: Outline[] = []
-  SHAPES.forEach((shape, index) => {
+  const order = SHAPES.map((_, index) => index)
+  SHAPES.forEach(({ under, low }, index) => {
+    if (under && pose.eye[2] < (low as number[])[2]) order.splice(index, 2, index + 1, index)
+  })
+  order.forEach((index) => {
+    const shape = SHAPES[index]
     const points = corners(shape, pose).map((corner) => project(pose, corner as [number, number, number]))
     if (points.some(([, , depth]) => depth < 0.5)) return
     const spots = points.map(([u, v]): Spot => [((u - view[0]) / view[2]) * width, ((v - view[1]) / view[3]) * height])
@@ -86,6 +97,8 @@ export function outlines(pose: Pose, view: number[], width: number, height: numb
     const { box, at = [0, 0], low, high, wide = 0, thin = 0 } = shape
     found.push({
       index,
+      from: shape.from ?? FIRST_POST_KEY,
+      to: shape.to ?? Infinity,
       box,
       low: box ? (low as number[]) : [at[0], at[1], low as number],
       high: box ? (high as number[]) : [wide, thin, high as number],

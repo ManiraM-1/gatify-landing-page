@@ -22,6 +22,13 @@ export function NoticesScreen() {
             'Got it'
           )}
         </button>
+        {state.noticeRead && (
+          <p className="panel-note">
+            <button type="button" className="text-button" onClick={() => dispatch({ type: 'unreadNotice' })}>
+              Mark as unread
+            </button>
+          </p>
+        )}
       </section>
       <section className="app-panel app-panel--quiet">
         <div className="panel-title panel-title--stack">

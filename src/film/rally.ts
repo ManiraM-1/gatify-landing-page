@@ -1,11 +1,11 @@
 import { across, poseAt, project, type Pose } from './camera'
-import { COVER, outlines } from './posts'
+import { COVER, FIRST_POST_KEY, outlines } from './posts'
 import { Reel } from './reel'
 
 const FPS = 30
 const WIDTH = 1920
 const HEIGHT = 1080
-const SHEET = { width: 640, height: 864, column: 160, cover: 432 }
+const SHEET = { width: 960, height: 864, column: 160, cover: 432 }
 const FIGURES = [
   { top: 0, width: 160, height: 200 },
   { top: 200, width: 160, height: 200 },
@@ -14,8 +14,13 @@ const FIGURES = [
 const GONE_AT = 172
 const HERE_AT = 180
 const BRIGHT_AT = 201
+const DIMMING_AT = 290
+const LEAVING_AT = 298
+const LEFT_AT = 306
 const DUSK = 0.42
 const SWAP = 0.16
+
+const share = (none: number, all: number, value: number) => Math.min(1, Math.max(0, (value - none) / (all - none)))
 
 type Vector = [number, number, number]
 
@@ -181,7 +186,7 @@ export class Rally {
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
     gl.uniform4f(spot('view'), view[0], view[1], view[2], view[3])
     gl.uniform1f(spot('swap'), swap)
-    const rise = Math.min(1, Math.max(0, (position - GONE_AT) / (BRIGHT_AT - GONE_AT)))
+    const rise = share(GONE_AT, BRIGHT_AT, position) * share(LEFT_AT, DIMMING_AT, position)
     gl.uniform1f(spot('glow'), DUSK + (1 - DUSK) * rise * rise * (3 - 2 * rise))
     const figures = FIGURES.map((shape, i) => {
       const centre = data.places[place].slice(i * 3, i * 3 + 3) as Vector
@@ -211,7 +216,8 @@ export class Rally {
     gl.useProgram(this.hide.program)
     gl.blendFunc(gl.ZERO, gl.ONE_MINUS_SRC_ALPHA)
     gl.uniform2f(this.hide.spot('pixels'), width, height)
-    for (const { bounds, sides } of outlines(pose, view, width, height)) {
+    for (const { from, bounds, sides } of outlines(pose, view, width, height)) {
+      if (from !== FIRST_POST_KEY) continue
       gl.uniform3fv(this.hide.spot('sides[0]'), sides)
       gl.uniform4f(this.hide.spot('bounds'), bounds[0] / width, bounds[1] / height, bounds[2] / width, bounds[3] / height)
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
@@ -219,7 +225,7 @@ export class Rally {
   }
 
   tick(position: number, lit: number, delta: number, wide: number, high: number) {
-    const seen = this.lost ? 0 : lit * Math.min(1, Math.max(0, (position - GONE_AT) / (HERE_AT - GONE_AT)))
+    const seen = this.lost ? 0 : lit * share(GONE_AT, HERE_AT, position) * share(LEFT_AT, LEAVING_AT, position)
     if (seen > 0) {
       this.clock += delta
       this.show(Math.floor(this.clock * FPS))

@@ -1,10 +1,12 @@
-import { GONE, KEYS, LIT, SCENES, type Scene } from './camera'
+import { FIXED, GONE, KEYS, LIT, SCENES, type Scene, type Vector } from './camera'
 import type { FilmKind, FilmPart, FromWorker, ToWorker } from './messages'
 import code from './unpack.worker?worker&url'
 import { FIRST_POST_KEY } from './posts'
 import { Painter, type Depth, type Picture, type Side } from './painter'
 
 const SPEND = 6
+const TOWER: [Vector, Vector] = [[3, 23, 4.2], [3, 23, 47.6]]
+const PASS = { on: 0.6, back: 0.45 }
 
 export interface FilmFiles {
   picture: string
@@ -14,6 +16,8 @@ export interface FilmFiles {
 export interface Mood {
   gone: boolean
   lit: number
+  fixed: number
+  woken: number
 }
 
 export interface Work {
@@ -128,12 +132,15 @@ class Film {
     return count
   }
 
-  side(key: number, gone: boolean): Side {
-    const other = gone ? this.pictures.get(`${key}|${GONE}`) : undefined
+  side(key: number, { gone, fixed }: Mood): Side {
+    const mended = this.pictures.get(`${key}|${FIXED}`)
+    const other = mended ?? (gone ? this.pictures.get(`${key}|${GONE}`) : undefined)
     return {
       key: KEYS[key],
       whole: this.pictures.get(`${key}|0`)!,
       other,
+      share: mended ? fixed : 1,
+      mends: mended !== undefined,
       lit: (other && this.pictures.get(`${key}|${GONE | LIT}`)) ?? this.pictures.get(`${key}|${LIT}`),
       depth: (gone ? this.depths.get(`${key}|${GONE}`) : undefined) ?? this.depths.get(`${key}|0`)!,
     }
@@ -157,6 +164,7 @@ export class Glide {
   private seconds = 0
   private drawn = ''
   private room: [number, number] = [1920, 1080]
+  private second = 1
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
@@ -205,9 +213,17 @@ export class Glide {
 
   private arrange(position: number, moving: boolean) {
     const here = SCENES.findIndex(({ to }) => position <= KEYS[to].at)
+    if (here === 0) this.second = 1
+    else if (here === SCENES.length - 1) this.second = here - 1
+    else {
+      const from = KEYS[SCENES[here - 1].to].at
+      const way = (position - from) / (KEYS[SCENES[here].to].at - from)
+      if (way > PASS.on) this.second = here + 1
+      else if (way < PASS.back || Math.abs(this.second - here) !== 1) this.second = here - 1
+    }
     SCENES.forEach((scene, i) => {
       const film = this.films[i]
-      const near = Math.abs(i - here) <= 1
+      const near = i === here || i === this.second
       if (film && !near) {
         film.close()
         this.films[i] = null
@@ -219,7 +235,7 @@ export class Glide {
     const until = performance.now() + SPEND
     if (own && !own.done) own.load(until, moving ? 2 : 12)
     else this.films.find((film) => film && !film.done)?.load(until, moving ? 1 : 2)
-    if (!this.seconds && this.films.every((film, i) => film?.done || Math.abs(i - here) > 1)) this.seconds = (performance.now() - this.begun) / 1000
+    if (!this.seconds && this.films.every((film, i) => film?.done || (i !== here && i !== this.second))) this.seconds = (performance.now() - this.begun) / 1000
   }
 
   private measure(position: number) {
@@ -247,19 +263,20 @@ export class Glide {
     this.drawn = ''
   }
 
-  tick(position: number, moving: boolean, { gone, lit }: Mood, hidden: boolean): boolean {
+  tick(position: number, moving: boolean, mood: Mood, hidden: boolean): boolean {
     if (this.broken) return false
     this.arrange(position, moving)
     const before = this.measure(position)
     if (before < 0 || this.broken) return false
-    const name = `${position}|${gone}|${lit}`
+    const name = `${position}|${mood.gone}|${mood.lit}|${mood.fixed}|${mood.woken}`
     if (hidden || name === this.drawn) return true
     this.painter.fit(...this.room)
-    const sides = [this.filmOf(before)!.side(before, gone), this.filmOf(before + 1)!.side(before + 1, gone)] as const
-    this.painter.draw(position, ...sides, lit)
+    const sides = [this.filmOf(before)!.side(before, mood), this.filmOf(before + 1)!.side(before + 1, mood)] as const
+    const wakes = SCENES.length > 3 && before + 1 >= SCENES[3].from
+    this.painter.draw(position, ...sides, wakes ? mood.woken : mood.lit, wakes ? TOWER : null)
     const row = before - FIRST_POST_KEY
     const part = (position - sides[0].key.at) / (sides[1].key.at - sides[0].key.at)
-    if (row >= -1 && (row >= 0 || part > 0)) this.painter.drawPosts(position, ...sides, lit, [Math.max(0, row) * 2, (row + 1) * 2], row < 0 ? Math.min(1, part * 4) : 1)
+    if (row >= -1) this.painter.drawPosts(position, ...sides, sides[1].mends ? mood.fixed : mood.lit, [Math.max(0, row) * 2, (row + 1) * 2], (from, to) => (before > to ? 0 : before >= from ? 1 : before + 1 >= from ? Math.min(1, part * 4) : 0))
     this.drawn = name
     return true
   }

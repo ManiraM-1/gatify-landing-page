@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import { useDemo } from '../demo/DemoContext'
 import { sceneLabel } from '../demo/wording'
-import { COURT_AT, GATE_AT, poseAt, project } from './camera'
+import { COURT_AT, GATE_AT, NOTICE_AT, poseAt, project, REPAIR_AT, STOPS as RESTS, type Vector } from './camera'
 import { Glide, type FilmFiles } from './glide'
 import { canDecode } from './ivf'
 import { useReadout } from './readout'
@@ -13,6 +13,8 @@ const BASE = import.meta.env.BASE_URL
 const FILES: FilmFiles[] = [
   { picture: `${BASE}film/glide.ivf`, depth: `${BASE}film/depth.ivf` },
   { picture: `${BASE}film/court.ivf`, depth: `${BASE}film/court-depth.ivf` },
+  { picture: `${BASE}film/repair.ivf`, depth: `${BASE}film/repair-depth.ivf` },
+  { picture: `${BASE}film/notice.ivf`, depth: `${BASE}film/notice-depth.ivf` },
 ]
 const POSTS = `${BASE}film/posts.png`
 const LET_IN = `${BASE}film/let-in.ivf`
@@ -22,7 +24,13 @@ const LET_IN_SHAPE = `${BASE}film/let-in-shape.webp`
 const LET_IN_FPS = 30
 const VAN: [number, number, number] = [-5.7, -49.3, 2.25]
 const COURT: [number, number, number] = [-28.6, -16.8, 2]
-const STOPS = [0, GATE_AT, COURT_AT]
+const LAMP: Vector = [7.2, -14, 5.9]
+const TOWER: Vector = [3, 23, 51.5]
+const CLIMB_SECONDS = 1.5
+const LAMP_VIEWS = ['repair', 'repair-fixed']
+const TOWER_VIEWS = ['notice', 'notice-fixed', 'notice-lit', 'notice-fixed-lit']
+const VIEWS = [...LAMP_VIEWS, ...(RESTS.length > 3 ? TOWER_VIEWS : [])]
+const STOPS = [0, ...RESTS]
 const STEP = 0.0024
 const NEAR = 0.06
 const START_AGAIN = GATE_AT * 0.8
@@ -76,6 +84,10 @@ export function GateFilm({ progress, running, still, chapter, toGate }: Props) {
   const gate = useRef<HTMLImageElement>(null)
   const court = useRef<HTMLImageElement>(null)
   const courtLit = useRef<HTMLImageElement>(null)
+  const views = useRef<(HTMLImageElement | null)[]>([])
+  const read = useRef(state.noticeRead)
+  read.current = state.noticeRead
+  const [far, setFar] = useState(0)
   const letInView = useRef<HTMLDivElement>(null)
   const moving = useRef<HTMLCanvasElement>(null)
   const players = useRef<HTMLCanvasElement>(null)
@@ -88,8 +100,12 @@ export function GateFilm({ progress, running, still, chapter, toGate }: Props) {
   phase.current = state.gate
   const booked = useRef(state.courtSlot !== null)
   booked.current = state.courtSlot !== null
+  const working = useRef(state.light === 'fixed')
+  working.current = state.light === 'fixed'
   const text = sceneLabel(chapter, state)
   const { note, panel } = useReadout()
+
+  useEffect(() => setFar((most) => Math.max(most, still ? 2 : chapter)), [chapter, still])
 
   useEffect(() => {
     if (still) return
@@ -156,8 +172,12 @@ export function GateFilm({ progress, running, still, chapter, toGate }: Props) {
     let crispWide = 1
     let crispGate = 0
     let crispCourt = 0
+    const crispViews = VIEWS.map(() => 0)
+    let woken = read.current ? 1 : 0
     let lit = booked.current ? 1 : 0
     let struck = lit ? 9 : 0
+    let fixed = working.current ? 1 : 0
+    let mended = fixed ? 9 : 0
 
     const drawMoving = (reel: Reel, shape: ImageBitmap, wanted: number) => {
       const shot = reel.play(wanted)
@@ -229,9 +249,17 @@ export function GateFilm({ progress, running, still, chapter, toGate }: Props) {
         struck = 0
         lit = lit < 0.01 ? 0 : lit * Math.exp(-delta * 9)
       }
+      if (working.current) {
+        mended += delta
+        fixed = strike(mended)
+      } else {
+        mended = 0
+        fixed = fixed < 0.01 ? 0 : fixed * Math.exp(-delta * 9)
+      }
+      woken = Math.max(0, Math.min(1, woken + (read.current ? delta / CLIMB_SECONDS : -delta * 3)))
       const gone = phase.current === 'done' || phase.current === 'leaving' || (phase.current === 'entering' && shown > GATE_AT)
       const hidden = cover === 1 && arrived
-      const ready = glide !== undefined && glide.tick(shown, scrolling, { gone, lit }, hidden)
+      const ready = glide !== undefined && glide.tick(shown, scrolling, { gone, lit, fixed, woken }, hidden)
       note({ now, spent, moving: scrolling && wasScrolling, position: shown, ready, letIn: opening ? layered : -1, refresh, glide })
       wasScrolling = scrolling
 
@@ -240,7 +268,7 @@ export function GateFilm({ progress, running, still, chapter, toGate }: Props) {
       if (ready) {
         crispWide = settle(crispWide, shown < NEAR ? 1 : 0, delta)
         crispGate = settle(crispGate, arrived && !gone ? 1 : 0, delta)
-        crispCourt = settle(crispCourt, shown > COURT_AT - NEAR ? 1 : 0, delta)
+        crispCourt = settle(crispCourt, Math.abs(shown - COURT_AT) < NEAR ? 1 : 0, delta)
       } else {
         crispWide = 1
         crispGate = fade(0, GATE_AT, shown)
@@ -250,17 +278,26 @@ export function GateFilm({ progress, running, still, chapter, toGate }: Props) {
       gate.current!.style.opacity = String(crispGate)
       court.current!.style.opacity = String(crispCourt)
       courtLit.current!.style.opacity = String(crispCourt === 1 ? lit : crispCourt * lit)
+      const calm = (fixed === 0 || fixed === 1) && (woken === 0 || woken === 1)
+      const best = Math.abs(shown - REPAIR_AT) < NEAR && calm ? fixed : shown > NOTICE_AT - NEAR && calm ? LAMP_VIEWS.length + fixed + woken * 2 : -1
+      const nearest = shown > (REPAIR_AT + NOTICE_AT) / 2 ? LAMP_VIEWS.length + Math.round(fixed) + Math.round(woken) * 2 : shown > (COURT_AT + REPAIR_AT) / 2 ? Math.round(fixed) : -1
+      crispViews.forEach((seen, i) => {
+        crispViews[i] = ready ? settle(seen, i === best ? 1 : 0, delta) : i === nearest ? 1 : 0
+        const view = views.current[i]
+        if (view) view.style.opacity = String(crispViews[i])
+      })
       letInView.current!.style.opacity = String(cover < 0.004 ? 0 : cover > 0.996 ? 1 : cover)
 
       const box = canvas.current!
       films.current?.rally?.tick(shown, lit, delta, box.offsetWidth, box.offsetHeight)
       const scale = Math.max(box.offsetWidth / WIDTH, box.offsetHeight / HEIGHT)
-      const spot = project(poseAt(shown), shown > (GATE_AT + COURT_AT) / 2 ? COURT : VAN)
+      const place = shown > (REPAIR_AT + NOTICE_AT) / 2 ? TOWER : shown > (COURT_AT + REPAIR_AT) / 2 ? LAMP : shown > (GATE_AT + COURT_AT) / 2 ? COURT : VAN
+      const spot = project(poseAt(shown), place)
       const x = (spot[0] - 0.5) * WIDTH * scale + box.offsetWidth / 2
       const y = (spot[1] - 0.5) * HEIGHT * scale + box.offsetHeight / 2
       label.current!.style.transform = `translate(${x}px, ${y}px)`
       const atGate = shown < GATE_AT + 6 && (phase.current === 'waiting' || phase.current === 'arriving')
-      label.current!.style.opacity = atGate || shown > COURT_AT - 4 ? '1' : '0'
+      label.current!.style.opacity = atGate || Math.abs(shown - COURT_AT) < 4 || Math.abs(shown - REPAIR_AT) < 4 || shown > NOTICE_AT - 4 ? '1' : '0'
     }
     request = requestAnimationFrame(draw)
     return () => cancelAnimationFrame(request)
@@ -278,6 +315,18 @@ export function GateFilm({ progress, running, still, chapter, toGate }: Props) {
         </div>
         <img ref={court} src={`${BASE}film/court.webp`} width={2560} height={1440} alt="" />
         <img ref={courtLit} src={`${BASE}film/court-lit.webp`} width={2560} height={1440} alt="" />
+        {VIEWS.map((name, i) => (
+          <img
+            key={name}
+            ref={(element) => {
+              views.current[i] = element
+            }}
+            src={far >= (i < LAMP_VIEWS.length ? 1 : 2) ? `${BASE}film/${name}.webp` : undefined}
+            width={2560}
+            height={1440}
+            alt=""
+          />
+        ))}
         <canvas className="film-players" ref={players} width={WIDTH} height={HEIGHT} aria-hidden="true" />
       </div>
       <div className="scene-label" ref={label} aria-hidden="true">
