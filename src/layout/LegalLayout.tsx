@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
+import { Logo } from './Logo'
 import { SiteFooter } from './SiteFooter'
 import { usePageTitle } from './usePageTitle'
 import './legal.css'
@@ -17,7 +18,7 @@ export function LegalLayout({ title, lastUpdated, children }: Props) {
     <>
       <header className="legal-header">
         <Link className="wordmark" to="/">
-          Gatify
+          <Logo />
         </Link>
         <Link to="/">Back to home</Link>
       </header>

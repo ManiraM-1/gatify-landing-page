@@ -2,6 +2,7 @@ import { Menu, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { WAITLIST_LABEL } from '../contact'
+import { Logo } from './Logo'
 import './site.css'
 
 const LINKS = [
@@ -35,7 +36,7 @@ export function SiteHeader() {
     <header className="site-header" data-solid={solid || open}>
       <div className="header-row">
         <Link className="wordmark" to="/" onClick={() => setOpen(false)}>
-          Gatify
+          <Logo />
         </Link>
         <button
           type="button"

@@ -21,15 +21,28 @@
   justify-content: space-between;
 }
 
-.wordmark,
-.footer-mark {
-  font-size: 31px;
-  font-weight: 760;
-  font-stretch: 118%;
-  letter-spacing: -0.045em;
-  line-height: 1;
-  text-decoration: none;
-  padding-top: 4px;
+.logo {
+  display: block;
+  width: auto;
+  height: 42px;
+}
+
+.logo-gate {
+  fill: #1c39a6;
+}
+
+.logo-door {
+  fill: #f2c879;
+}
+
+.site-header[data-solid='false'] .logo-gate,
+.footer-mark .logo-gate {
+  fill: #4569f2;
+}
+
+.site-header[data-solid='false'] .logo-door,
+.footer-mark .logo-door {
+  fill: #ffe3ae;
 }
 
 .menu-button {
@@ -108,6 +121,10 @@
 }
 
 @media (max-width: 899px), (max-height: 500px) and (pointer: coarse) {
+  .logo {
+    height: 38px;
+  }
+
   .header-row {
     width: 100%;
     height: 64px;
