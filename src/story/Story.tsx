@@ -1,4 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react'
+import { WAITLIST_LABEL } from '../contact'
 import { useDemo } from '../demo/DemoContext'
 import { sceneLabel } from '../demo/wording'
 import { PhoneFrame } from '../phone/PhoneFrame'
@@ -60,7 +61,7 @@ export function Story() {
                   {item.short && <p className="copy-short">{item.short}</p>}
                   {index === 0 && (
                     <a className="button button--light" href="#waitlist" tabIndex={chapter === 0 ? 0 : -1}>
-                      Join the waitlist
+                      {WAITLIST_LABEL}
                     </a>
                   )}
                 </div>

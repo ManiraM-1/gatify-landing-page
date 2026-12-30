@@ -60,3 +60,7 @@
 .missing h1 {
   font-size: clamp(38px, 6vw, 60px);
 }
+
+.legal section p + p {
+  margin-top: 12px;
+}

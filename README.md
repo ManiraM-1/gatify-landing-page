@@ -1,6 +1,6 @@
 # Gatify landing page
 
-The public website for Gatify: a working demo of the app beside a 3D housing society, followed by the waitlist.
+The public website for Gatify: a working demo of the app beside a 3D housing society, followed by questions and the waitlist.
 
 ## Run it
 
@@ -54,4 +54,6 @@ The site only needs the finished files in `src/society/assets`. To change a buil
 
 ## Waitlist
 
-The form opens the visitor's own email app with a message to hello@gatify.in. Nothing is stored by the site.
+The waitlist is closed for now, because there is no public contact address yet. While `CONTACT_EMAIL` in `src/contact.ts` is empty, no email link shows, and the page says the waitlist isn't open and asks for nothing.
+
+To open it, put the public address in `CONTACT_EMAIL`. The email links, the form on laptop and phone, and the matching parts of the privacy and terms pages come back. The form opens the visitor's own email app with the message ready. The site itself stores nothing.

@@ -220,6 +220,7 @@ export function GateFilm({ progress, running, still, chapter, toGate }: Props) {
     }
 
     const draw = (now: number) => {
+      if (!canvas.current) return
       request = requestAnimationFrame(draw)
       const spent = now - last
       const delta = Math.min(0.1, spent / 1000)

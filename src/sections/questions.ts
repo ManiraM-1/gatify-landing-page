@@ -1,11 +1,15 @@
+import { WAITLIST_OPEN } from '../contact'
+
 export const QUESTIONS = [
   {
     question: 'When can our society start using it?',
-    answer: 'There’s no launch date yet. Societies on the waitlist will hear first, and we’d like the first few to help us test it at a real gate.',
+    answer: WAITLIST_OPEN
+      ? 'There’s no launch date yet. Societies on the waitlist will hear first, and we’d like the first few to help us test it at a real gate.'
+      : 'There’s no launch date yet, and the waitlist isn’t open. When it’s ready, we’d like the first few societies to help us test it at a real gate.',
   },
   {
     question: 'What will it cost?',
-    answer: 'We haven’t set a price. Joining the waitlist is free and doesn’t commit you to anything.',
+    answer: WAITLIST_OPEN ? 'We haven’t set a price. Joining the waitlist is free and doesn’t commit you to anything.' : 'We haven’t set a price yet.',
   },
   {
     question: 'Will our guards need their own smartphones?',

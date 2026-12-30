@@ -1,15 +1,15 @@
 import { Link } from 'react-router-dom'
-import { useSmallScreen } from '../story/usePreference'
+import { CONTACT_EMAIL } from '../contact'
+import { ContactLink } from './ContactLink'
 import './site.css'
 
 export function SiteFooter({ note }: { note?: string }) {
-  const small = useSmallScreen()
   return (
     <footer className="site-footer">
       <div className="page footer-row">
         <p className="footer-mark">Gatify</p>
         <nav aria-label="Footer">
-          {!small && <a href="mailto:hello@gatify.in">hello@gatify.in</a>}
+          {CONTACT_EMAIL && <ContactLink />}
           <Link to="/privacy">Privacy Policy</Link>
           <Link to="/terms">Terms of Service</Link>
         </nav>

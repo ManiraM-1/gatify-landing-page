@@ -1,6 +1,7 @@
 import { Menu, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
+import { WAITLIST_LABEL } from '../contact'
 import './site.css'
 
 const LINKS = [
@@ -53,7 +54,7 @@ export function SiteHeader() {
             </Link>
           ))}
           <Link className="header-cta" to="/#waitlist" onClick={() => setOpen(false)}>
-            Join the waitlist
+            {WAITLIST_LABEL}
           </Link>
         </nav>
       </div>

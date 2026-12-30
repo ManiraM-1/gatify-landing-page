@@ -1,4 +1,6 @@
 import { Plus } from 'lucide-react'
+import { CONTACT_EMAIL } from '../contact'
+import { ContactLink } from '../layout/ContactLink'
 import { QUESTIONS } from './questions'
 import './closing.css'
 
@@ -8,9 +10,11 @@ export function FaqSection() {
       <div className="page faq-grid">
         <div>
           <h2>Questions people ask.</h2>
-          <p className="lead">
-            Something else on your mind? Write to <a href="mailto:hello@gatify.in">hello@gatify.in</a>.
-          </p>
+          {CONTACT_EMAIL && (
+            <p className="lead">
+              Something else on your mind? Write to <ContactLink />.
+            </p>
+          )}
         </div>
         <div className="faq-list">
           {QUESTIONS.map(({ question, answer }) => (
