@@ -44,12 +44,16 @@ export const GONE = 1
 export const LIT = 2
 export const FIXED = 4
 
+export interface Layer {
+  pictures: number[][]
+  depths: number[][]
+}
+
 export interface Scene {
   name: string
   from: number
   to: number
-  pictures: number[][]
-  depths: number[][]
+  layers: Layer[]
 }
 
 export const SCENES: Scene[] = data.scenes

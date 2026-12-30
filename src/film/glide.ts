@@ -1,17 +1,15 @@
-import { FIXED, GONE, KEYS, LIT, SCENES, type Scene, type Vector } from './camera'
+import { FIXED, GONE, KEYS, LIT, SCENES, type Layer, type Vector } from './camera'
 import type { FilmKind, FilmPart, FromWorker, ToWorker } from './messages'
 import code from './unpack.worker?worker&url'
 import { FIRST_POST_KEY } from './posts'
 import { Painter, type Depth, type Picture, type Side } from './painter'
 
-const SPEND = 6
 const TOWER: [Vector, Vector] = [[3, 23, 4.2], [3, 23, 47.6]]
-const PASS = { on: 0.6, back: 0.45 }
-
-export interface FilmFiles {
-  picture: string
-  depth: string
-}
+const CREW = Math.min(3, Math.max(1, (navigator.hardwareConcurrency || 4) - 2))
+const SMALL = ((navigator as { deviceMemory?: number }).deviceMemory ?? 8) <= 8
+const ROOM = { load: 20, keep: 45 }
+const FINEST = SCENES[0].layers.length - 1
+const BUDGET = { moving: { time: 3, pictures: 2 }, resting: { time: 6, pictures: 4 } }
 
 export interface Mood {
   gone: boolean
@@ -22,6 +20,7 @@ export interface Mood {
 
 export interface Work {
   loaded: number
+  outline: number
   seconds: number
   megabytes: number
   decodes: number
@@ -70,69 +69,202 @@ function startWorker(heard: (message: FromWorker) => void, fail: () => void): { 
 }
 
 class Film {
-  opened = 0
-  private readonly pictures = new Map<string, Picture>()
-  private readonly depths = new Map<string, Depth>()
-  private readonly parts: Record<FilmKind, FilmPart[]> = { picture: [], depth: [] }
-  private readonly given: Record<FilmKind, number> = { picture: 0, depth: 0 }
-  private readonly worker: ReturnType<typeof startWorker>
-  private readonly needs = new Map<number, number>()
+  state: 'waiting' | 'coming' | 'kept' = 'waiting'
+  readonly parts: Record<FilmKind, FilmPart[]> = { picture: [], depth: [] }
+  tries = 0
+  stored = 0
 
   constructor(
-    readonly scene: Scene,
-    files: FilmFiles,
-    private readonly painter: Painter,
-    fail: () => void,
-  ) {
-    for (const [key] of [...scene.pictures, ...scene.depths]) this.needs.set(key, (this.needs.get(key) ?? 0) + 1)
-    this.worker = startWorker((message) => {
-      if ('failed' in message) return fail()
-      if (!('part' in message)) return
-      this.opened += 1
-      this.parts[message.part.kind].push(message.part)
-    }, fail)
-    const full = (path: string) => new URL(path, document.baseURI).href
-    this.worker.send({ order: { picture: full(files.picture), depth: full(files.depth), packed: painter.packs, places: scene.pictures.map(([, , ...place]) => place) } })
-  }
+    readonly index: number,
+    readonly scene: number,
+    readonly detail: number,
+    readonly layer: Layer,
+  ) {}
 
   get total() {
-    return this.scene.pictures.length + this.scene.depths.length
+    return this.layer.pictures.length + this.layer.depths.length
+  }
+}
+
+interface Hand {
+  film: number
+  send: (message: ToWorker) => void
+  stop: () => void
+}
+
+export class Glide {
+  broken = false
+  private readonly painter: Painter
+  private readonly films: Film[] = SCENES.flatMap(({ layers }, scene) => layers.map((layer, i) => new Film(scene * layers.length + i, scene, i, layer)))
+  private readonly outlines = this.films.filter(({ detail }) => detail === 0)
+  private readonly outlined = new Set(this.outlines.flatMap(({ layer }) => layer.pictures.map(([key]) => key)))
+  private readonly pictures = new Map<string, Picture>()
+  private readonly depths = new Map<string, Depth>()
+  private readonly needs = KEYS.map(() => 0)
+  private readonly crew: Hand[]
+  private readonly begun = performance.now()
+  private seconds = 0
+  private drawn = ''
+  private room: [number, number] = [1920, 1080]
+  private opened = 0
+
+  constructor(
+    private readonly canvas: HTMLCanvasElement,
+    private readonly folder: string,
+    paint: Promise<ImageBitmap>,
+  ) {
+    const gl = canvas.getContext('webgl2', { alpha: false, antialias: false, depth: false, powerPreference: 'high-performance' })
+    if (!gl) throw new Error('This browser has no WebGL 2')
+    canvas.addEventListener('webglcontextlost', this.lost)
+    this.painter = new Painter(gl)
+    for (const { layer } of this.films) for (const [key] of [...layer.pictures, ...layer.depths]) this.needs[key] += 1
+    this.crew = Array.from({ length: CREW }, () => {
+      const hand: Hand = { film: -1, ...startWorker((message) => this.hear(hand, message), this.fail) }
+      return hand
+    })
+    paint.then((picture) => (this.broken ? picture.close() : this.painter.keepPaint(picture))).catch(this.fail)
   }
 
-  get stored() {
-    return this.given.picture + this.given.depth
+  get chip() {
+    return this.painter.chip
   }
 
-  get done() {
-    return this.stored === this.total
+  get work(): Work {
+    const share = (films: Film[]) => films.reduce((sum, film) => sum + film.stored, 0) / films.reduce((sum, film) => sum + film.total, 0)
+    return {
+      loaded: share(this.films),
+      outline: share(this.outlines),
+      seconds: this.seconds || (performance.now() - this.begun) / 1000,
+      megabytes: this.painter.held / 1e6,
+      decodes: this.opened,
+      uploads: this.painter.uploads,
+    }
   }
 
-  ready(key: number) {
-    return this.needs.get(key) === 0
+  outlineReady(scene: number) {
+    return this.outlines[scene].state === 'kept'
   }
 
-  private keep(kind: FilmKind) {
-    const part = this.parts[kind].shift()
+  private readonly fail = () => {
+    this.broken = true
+  }
+
+  private readonly lost = (event: Event) => {
+    event.preventDefault()
+    this.broken = true
+  }
+
+  private hear(hand: Hand, message: FromWorker) {
+    if ('part' in message) {
+      this.opened += 1
+      this.films[message.part.film].parts[message.part.kind].push(message.part)
+    } else if ('unpacked' in message) hand.film = -1
+    else if ('failed' in message) {
+      const film = this.films[message.failed]
+      hand.film = -1
+      this.empty(film)
+      film.tries += 1
+      if (film.tries > 1 && film.detail === 0) this.fail()
+    }
+  }
+
+  private empty(film: Film) {
+    const { parts, layer } = film
+    ;[...parts.picture, ...parts.depth].forEach(({ frame }) => frame?.close())
+    parts.picture.length = parts.depth.length = 0
+    for (const [key, flags] of layer.pictures) {
+      const name = `${key}|${flags}`
+      const picture = this.pictures.get(name)
+      if (picture) {
+        this.painter.drop(picture.light)
+        this.painter.drop(picture.tint)
+        this.pictures.delete(name)
+        this.needs[key] += 1
+      }
+    }
+    for (const [key, flags] of layer.depths) {
+      const name = `${key}|${flags}`
+      const depth = this.depths.get(name)
+      if (depth) {
+        this.painter.drop(depth.cells)
+        this.painter.drop(depth.bounds)
+        this.depths.delete(name)
+        this.needs[key] += 1
+      }
+    }
+    film.stored = 0
+    film.state = 'waiting'
+  }
+
+  private keep(film: Film, kind: FilmKind) {
+    const part = film.parts[kind].shift()
     if (!part) return false
-    const list = kind === 'picture' ? this.scene.pictures : this.scene.depths
-    const [key, flags] = list[part.index]
+    const list = kind === 'picture' ? film.layer.pictures : film.layer.depths
+    const [key, flags, ...place] = list[part.index]
     const name = `${key}|${flags}`
-    if (kind === 'picture') this.pictures.set(name, this.painter.keepPicture(part, list[part.index].slice(2)))
+    if (kind === 'picture') this.pictures.set(name, this.painter.keepPicture(part, place))
     else this.depths.set(name, this.painter.keepDepth(part))
-    this.given[kind] += 1
-    this.needs.set(key, this.needs.get(key)! - 1)
-    this.worker.send({ taken: kind })
-    if (this.done) this.worker.stop()
+    this.needs[key] -= 1
+    film.stored += 1
+    if (film.stored === film.total) film.state = 'kept'
+    this.crew.find((hand) => hand.film === film.index)?.send({ taken: kind, film: film.index })
     return true
   }
 
-  load(until: number, most: number) {
+  private arrange(position: number, moving: boolean) {
+    const here = SCENES.findIndex(({ to }) => position <= KEYS[to].at)
+    const away = (film: Film) => Math.abs(film.scene - here)
+    const wanted = ({ detail, scene, state }: Film) => {
+      const room = state === 'waiting' ? ROOM.load : ROOM.keep
+      return !SMALL || detail < FINEST || (position > KEYS[SCENES[scene].from].at - room && position < KEYS[SCENES[scene].to].at + room)
+    }
+    const rank = (film: Film) => film.detail * 10 + away(film) + (film.scene < here ? 0.5 : 0)
+    const order = [...this.films].sort((a, b) => rank(a) - rank(b))
+    for (const film of this.films) if (film.state === 'kept' && !wanted(film)) this.empty(film)
+    for (const hand of this.crew) {
+      if (hand.film >= 0) continue
+      const next = order.find((film) => film.state === 'waiting' && film.tries < 2 && wanted(film))
+      if (!next) break
+      next.state = 'coming'
+      hand.film = next.index
+      const full = (tail: string) => new URL(`${this.folder}${SCENES[next.scene].name}-${next.detail + 1}${tail}.ivf`, document.baseURI).href
+      hand.send({ order: { film: next.index, picture: full(''), depth: full('-depth'), packed: this.painter.packs, places: next.layer.pictures.map(([, , ...place]) => place) } })
+    }
+    const { time, pictures } = moving ? BUDGET.moving : BUDGET.resting
+    const until = performance.now() + time
     let count = 0
-    while (count < most && performance.now() < until && (this.keep('depth') || this.keep('picture'))) count += 1
-    return count
+    for (const film of order) {
+      const most = moving && film.detail > 0 ? 1 : pictures
+      while (count < most && performance.now() < until && (this.keep(film, 'depth') || this.keep(film, 'picture'))) count += 1
+    }
+    if (!this.seconds && this.films.every((film) => film.state === 'kept' || !wanted(film))) this.seconds = (performance.now() - this.begun) / 1000
   }
 
-  side(key: number, { gone, fixed }: Mood): Side {
+  private ready(key: number) {
+    return this.needs[key] === 0 && (key < FIRST_POST_KEY || this.painter.painted)
+  }
+
+  private around(position: number): [number, number] | null {
+    let next = KEYS.findIndex(({ at }) => at > position)
+    if (next < 0) next = KEYS.length - 1
+    const seek = (from: number, way: 1 | -1) => {
+      for (let key = from; key >= 0 && key < KEYS.length; key += way) {
+        if (this.ready(key)) return key
+        if (this.outlined.has(key)) return -1
+      }
+      return -1
+    }
+    const before = seek(next - 1, -1)
+    const after = seek(next, 1)
+    if (before >= 0 && after >= 0) return [before, after]
+    if (before > 0 && KEYS[before].at === position) {
+      const earlier = seek(before - 1, -1)
+      if (earlier >= 0) return [earlier, before]
+    }
+    return null
+  }
+
+  private side(key: number, { gone, fixed }: Mood): Side {
     const mended = this.pictures.get(`${key}|${FIXED}`)
     const other = mended ?? (gone ? this.pictures.get(`${key}|${GONE}`) : undefined)
     return {
@@ -146,118 +278,6 @@ class Film {
     }
   }
 
-  close() {
-    this.worker.stop()
-    ;[...this.parts.picture, ...this.parts.depth].forEach(({ frame }) => frame?.close())
-    this.pictures.forEach(({ light, tint }) => [light, tint].forEach((plane) => this.painter.drop(plane)))
-    this.depths.forEach(({ cells, bounds }) => [cells, bounds].forEach((plane) => this.painter.drop(plane)))
-  }
-}
-
-export class Glide {
-  broken = false
-  low = 0
-  high = 0
-  private readonly painter: Painter
-  private readonly films: (Film | null)[] = SCENES.map(() => null)
-  private readonly begun = performance.now()
-  private seconds = 0
-  private drawn = ''
-  private room: [number, number] = [1920, 1080]
-  private second = 1
-
-  constructor(
-    private readonly canvas: HTMLCanvasElement,
-    private readonly files: FilmFiles[],
-    paint: Promise<ImageBitmap>,
-  ) {
-    const gl = canvas.getContext('webgl2', { alpha: false, antialias: false, depth: false, powerPreference: 'high-performance' })
-    if (!gl) throw new Error('This browser has no WebGL 2')
-    canvas.addEventListener('webglcontextlost', this.lost)
-    this.painter = new Painter(gl)
-    paint.then((picture) => (this.broken ? picture.close() : this.painter.keepPaint(picture))).catch(this.fail)
-  }
-
-  get chip() {
-    return this.painter.chip
-  }
-
-  get work(): Work {
-    const films = this.films.filter((film) => film !== null)
-    const total = films.reduce((sum, film) => sum + film.total, 0)
-    return {
-      loaded: total ? films.reduce((sum, film) => sum + film.stored, 0) / total : 0,
-      seconds: this.seconds || (performance.now() - this.begun) / 1000,
-      megabytes: this.painter.held / 1e6,
-      decodes: films.reduce((sum, film) => sum + film.opened, 0),
-      uploads: this.painter.uploads,
-    }
-  }
-
-  private readonly fail = () => {
-    this.broken = true
-  }
-
-  private readonly lost = (event: Event) => {
-    event.preventDefault()
-    this.broken = true
-  }
-
-  private filmOf(key: number) {
-    return this.films[SCENES.findIndex(({ from, to }) => key >= from && key <= to)]
-  }
-
-  private ready(key: number) {
-    return (key < FIRST_POST_KEY || this.painter.painted) && (this.filmOf(key)?.ready(key) ?? false)
-  }
-
-  private arrange(position: number, moving: boolean) {
-    const here = SCENES.findIndex(({ to }) => position <= KEYS[to].at)
-    if (here === 0) this.second = 1
-    else if (here === SCENES.length - 1) this.second = here - 1
-    else {
-      const from = KEYS[SCENES[here - 1].to].at
-      const way = (position - from) / (KEYS[SCENES[here].to].at - from)
-      if (way > PASS.on) this.second = here + 1
-      else if (way < PASS.back || Math.abs(this.second - here) !== 1) this.second = here - 1
-    }
-    SCENES.forEach((scene, i) => {
-      const film = this.films[i]
-      const near = i === here || i === this.second
-      if (film && !near) {
-        film.close()
-        this.films[i] = null
-      }
-      const settled = i === here || this.films[here]?.done
-      if (!film && near && settled) this.films[i] = new Film(scene, this.files[i], this.painter, this.fail)
-    })
-    const own = this.films[here]
-    const until = performance.now() + SPEND
-    if (own && !own.done) own.load(until, moving ? 2 : 12)
-    else this.films.find((film) => film && !film.done)?.load(until, moving ? 1 : 2)
-    if (!this.seconds && this.films.every((film, i) => film?.done || (i !== here && i !== this.second))) this.seconds = (performance.now() - this.begun) / 1000
-  }
-
-  private measure(position: number) {
-    let key = KEYS.findIndex(({ at }) => at > position) - 1
-    if (key < 0) key = KEYS.length - 2
-    if (!this.ready(key) || !this.ready(key + 1)) {
-      const other = KEYS[key].at === position && key > 0 && this.ready(key) && this.ready(key - 1) ? key - 1 : -1
-      if (other < 0) {
-        this.low = this.high = -1
-        return -1
-      }
-      key = other
-    }
-    let first = key
-    let last = key + 1
-    while (first > 0 && this.ready(first - 1)) first -= 1
-    while (last < KEYS.length - 1 && this.ready(last + 1)) last += 1
-    this.low = KEYS[first].at
-    this.high = KEYS[last].at
-    return key
-  }
-
   fit(width: number, height: number) {
     this.room = [width, height]
     this.drawn = ''
@@ -266,17 +286,19 @@ export class Glide {
   tick(position: number, moving: boolean, mood: Mood, hidden: boolean): boolean {
     if (this.broken) return false
     this.arrange(position, moving)
-    const before = this.measure(position)
-    if (before < 0 || this.broken) return false
-    const name = `${position}|${mood.gone}|${mood.lit}|${mood.fixed}|${mood.woken}`
+    const pair = this.around(position)
+    if (!pair || this.broken) return false
+    const [before, after] = pair
+    const name = `${position}|${before}|${after}|${mood.gone}|${mood.lit}|${mood.fixed}|${mood.woken}`
     if (hidden || name === this.drawn) return true
     this.painter.fit(...this.room)
-    const sides = [this.filmOf(before)!.side(before, mood), this.filmOf(before + 1)!.side(before + 1, mood)] as const
-    const wakes = SCENES.length > 3 && before + 1 >= SCENES[3].from
+    const sides = [this.side(before, mood), this.side(after, mood)] as const
+    const wakes = SCENES.length > 3 && after >= SCENES[3].from
     this.painter.draw(position, ...sides, wakes ? mood.woken : mood.lit, wakes ? TOWER : null)
-    const row = before - FIRST_POST_KEY
     const part = (position - sides[0].key.at) / (sides[1].key.at - sides[0].key.at)
-    if (row >= -1) this.painter.drawPosts(position, ...sides, sides[1].mends ? mood.fixed : mood.lit, [Math.max(0, row) * 2, (row + 1) * 2], (from, to) => (before > to ? 0 : before >= from ? 1 : before + 1 >= from ? Math.min(1, part * 4) : 0))
+    const row = (key: number) => Math.max(0, key - FIRST_POST_KEY) * 2
+    const seen = (from: number, to: number) => (before > to ? 0 : before >= from ? 1 : after >= from ? Math.min(1, part * 4) : 0)
+    if (after >= FIRST_POST_KEY) this.painter.drawPosts(position, ...sides, sides[1].mends ? mood.fixed : mood.lit, [row(before), row(after)], seen)
     this.drawn = name
     return true
   }
@@ -284,7 +306,8 @@ export class Glide {
   close() {
     this.broken = true
     this.canvas.removeEventListener('webglcontextlost', this.lost)
-    this.films.forEach((film) => film?.close())
+    this.crew.forEach(({ stop }) => stop())
+    this.films.forEach((film) => this.empty(film))
     this.painter.tidy()
   }
 }

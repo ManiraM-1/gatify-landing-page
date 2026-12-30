@@ -56,3 +56,45 @@ export function weave(first: Uint8Array, second: Uint8Array): Uint8Array {
   }
   return woven
 }
+
+export const TILE = [8, 9]
+const NEIGHBOURS = 2
+
+export function reach(cells: Uint8Array, width: number, height: number): Uint8Array {
+  const across = width / TILE[0]
+  const down = height / TILE[1]
+  const own = new Uint8Array(across * down * 2)
+  for (let y = 0; y < down; y++) {
+    for (let x = 0; x < across; x++) {
+      let high = 0
+      let low = 255
+      for (let j = 0; j < TILE[1]; j++) {
+        let at = (y * TILE[1] + j) * width + x * TILE[0]
+        for (let i = 0; i < TILE[0]; i++, at++) {
+          const value = cells[at]
+          if (value > high) high = value
+          if (value < low) low = value
+        }
+      }
+      own[(y * across + x) * 2] = high
+      own[(y * across + x) * 2 + 1] = low
+    }
+  }
+  const wide = new Uint8Array(own.length)
+  for (let y = 0; y < down; y++) {
+    for (let x = 0; x < across; x++) {
+      let high = 0
+      let low = 255
+      for (let j = Math.max(0, y - NEIGHBOURS); j <= Math.min(down - 1, y + NEIGHBOURS); j++) {
+        for (let i = Math.max(0, x - NEIGHBOURS); i <= Math.min(across - 1, x + NEIGHBOURS); i++) {
+          const at = (j * across + i) * 2
+          if (own[at] > high) high = own[at]
+          if (own[at + 1] < low) low = own[at + 1]
+        }
+      }
+      wide[(y * across + x) * 2] = high
+      wide[(y * across + x) * 2 + 1] = low
+    }
+  }
+  return wide
+}

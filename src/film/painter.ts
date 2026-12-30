@@ -467,7 +467,7 @@ export class Painter {
     return { area, light, tint }
   }
 
-  keepDepth({ width, height, frame, light }: FilmPart): Depth {
+  keepDepth({ width, height, frame, light, tint }: FilmPart): Depth {
     const gl = this.gl
     const cells = this.plane(width, height, 1)
     if (frame) {
@@ -478,6 +478,10 @@ export class Painter {
     const bounds = this.plane(width / 8, height / 9, 2)
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST)
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST)
+    if (tint) {
+      this.send(bounds, tint, 2, false)
+      return { cells, bounds }
+    }
     this.into(bounds, this.edges, [cells.texture])
     gl.uniform1i(this.edges.spot('depth'), 0)
     gl.drawArrays(gl.TRIANGLES, 0, 3)

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { GATE_AT } from './camera'
 import type { Glide, Work } from './glide'
 
 interface Note {
@@ -6,13 +7,14 @@ interface Note {
   spent: number
   moving: boolean
   position: number
+  behind: number
   ready: boolean
   letIn: number
   refresh: number
   glide?: Glide
 }
 
-const blank = () => ({ moved: 0, late: 0, held: 0, pause: 0, travel: 0, change: 0, step: 0, at: 0, letIn: -1, letInAt: 0, letInGap: 0, refresh: 0, chip: 'none', work: null as Work | null, decodes: 0, uploads: 0 })
+const blank = () => ({ moved: 0, late: 0, held: 0, pause: 0, behind: 0, travel: 0, change: 0, step: 0, at: 0, letIn: -1, letInAt: 0, letInGap: 0, refresh: 0, chip: 'none', work: null as Work | null, decodes: 0, uploads: 0 })
 
 export function useReadout() {
   const [shown, setShown] = useState(() => window.location.hash === '#readout')
@@ -39,9 +41,10 @@ export function useReadout() {
         'Camera readout. Scroll for a while, then send a picture of this. Shift + R hides it.',
         `Screen refreshes a second: ${Math.round(1000 / (s.refresh || 16.7))}`,
         `Refreshes while the camera moved: ${s.moved}`,
-        `Camera stood still when it should have moved: ${share(s.held)}`,
+        `Showed a still picture because the scene was still loading: ${share(s.held)}`,
         `Late refreshes: ${share(s.late)}`,
         `Longest pause while moving: ${Math.round(s.pause)} ms`,
+        `Farthest the picture was behind the scroll: ${((100 * s.behind * 2) / GATE_AT).toFixed(0)}% of a screen`,
         `Unevenness of the steps: ${((100 * s.change) / Math.max(1e-6, s.travel)).toFixed(0)}%`,
         `Pictures loaded: ${Math.round((s.work?.loaded ?? 0) * 100)}% in ${(s.work?.seconds ?? 0).toFixed(1)} seconds, ${Math.round(s.work?.megabytes ?? 0)} MB kept ready`,
         `Pictures unpacked and sent while the camera moved: ${s.decodes} and ${s.uploads}`,
@@ -53,7 +56,7 @@ export function useReadout() {
     return () => window.clearInterval(timer)
   }, [shown])
 
-  const note = useCallback(({ now, spent, moving, position, ready, letIn, refresh, glide }: Note) => {
+  const note = useCallback(({ now, spent, moving, position, behind, ready, letIn, refresh, glide }: Note) => {
     const s = sums.current
     const step = Math.abs(position - s.at)
     s.at = position
@@ -74,6 +77,7 @@ export function useReadout() {
       if (!ready) s.held += 1
       if (spent > refresh * 1.5) s.late += 1
       s.pause = Math.max(s.pause, spent)
+      s.behind = Math.max(s.behind, behind)
     }
     s.step = moving ? step : 0
     if (letIn !== s.letIn) {

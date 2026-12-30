@@ -1,6 +1,7 @@
 export type FilmKind = 'picture' | 'depth'
 
 export interface FilmOrder {
+  film: number
   picture: string
   depth: string
   packed: boolean
@@ -8,6 +9,7 @@ export interface FilmOrder {
 }
 
 export interface FilmPart {
+  film: number
   kind: FilmKind
   index: number
   width: number
@@ -18,5 +20,5 @@ export interface FilmPart {
   frame?: VideoFrame
 }
 
-export type ToWorker = { order: FilmOrder } | { taken: FilmKind }
-export type FromWorker = { ready: true } | { part: FilmPart } | { failed: true }
+export type ToWorker = { order: FilmOrder } | { taken: FilmKind; film: number }
+export type FromWorker = { ready: true } | { part: FilmPart } | { unpacked: number } | { failed: number }

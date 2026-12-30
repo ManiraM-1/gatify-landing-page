@@ -109,23 +109,20 @@ export class Rally {
   private readonly figure: Program
   private readonly hide: Program
   private readonly sheet: WebGLTexture
-  private readonly poses: Pose[]
+  private poses: Pose[] = []
+  private reel: Reel | null = null
+  private data: Places = { views: [], floor: 0, places: [], corners: [] }
   private clock = 0
   private drawn = -1
   private painted = ''
   private lost = false
 
-  private constructor(
-    private readonly canvas: HTMLCanvasElement,
-    private readonly reel: Reel,
-    private readonly data: Places,
-  ) {
+  constructor(private readonly canvas: HTMLCanvasElement) {
     const gl = canvas.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: false, depth: false })
     if (!gl) throw new Error('This browser has no WebGL 2')
     this.gl = gl
     this.figure = build(gl, FIGURE)
     this.hide = build(gl, HIDE)
-    this.poses = data.views.map(poseAt)
     this.sheet = gl.createTexture()!
     gl.bindTexture(gl.TEXTURE_2D, this.sheet)
     for (const side of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, side, gl.CLAMP_TO_EDGE)
@@ -133,12 +130,23 @@ export class Rally {
     gl.bindVertexArray(gl.createVertexArray())
     gl.enable(gl.BLEND)
     canvas.addEventListener('webglcontextlost', this.stop)
-    reel.play(0)
   }
 
-  static async load(canvas: HTMLCanvasElement, film: string, places: string): Promise<Rally> {
+  static on(canvas: HTMLCanvasElement): Rally | undefined {
+    try {
+      return new Rally(canvas)
+    } catch {
+      return undefined
+    }
+  }
+
+  async load(film: string, places: string) {
     const [reel, data] = await Promise.all([Reel.load(film, true), fetch(places).then((reply) => reply.json() as Promise<Places>)])
-    return new Rally(canvas, reel, data)
+    if (this.lost) return reel.close()
+    this.data = data
+    this.poses = data.views.map(poseAt)
+    this.reel = reel
+    reel.play(0)
   }
 
   private readonly stop = () => {
@@ -146,7 +154,7 @@ export class Rally {
   }
 
   private show(wanted: number) {
-    const shot = this.reel.play(wanted)
+    const shot = this.reel?.play(wanted)
     if (!shot || shot.index === this.drawn) return
     this.drawn = shot.index
     const gl = this.gl
@@ -178,7 +186,7 @@ export class Rally {
     gl.viewport(0, 0, width, height)
     gl.clearColor(0, 0, 0, 0)
     gl.clear(gl.COLOR_BUFFER_BIT)
-    const place = this.drawn % this.reel.length
+    const place = this.drawn % this.data.places.length
     const pose = poseAt(position)
     const [first, next, swap] = this.nearest(position)
     const { program, spot } = this.figure
@@ -233,14 +241,15 @@ export class Rally {
     } else if (lit === 0 && this.clock > 0) {
       this.clock = 0
       this.drawn = -1
-      this.reel.play(0)
+      this.reel?.play(0)
     }
     this.canvas.style.opacity = String(this.drawn < 0 ? 0 : seen)
   }
 
   close() {
     this.canvas.removeEventListener('webglcontextlost', this.stop)
+    this.lost = true
     this.gl.deleteTexture(this.sheet)
-    this.reel.close()
+    this.reel?.close()
   }
 }

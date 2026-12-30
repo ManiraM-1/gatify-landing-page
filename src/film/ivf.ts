@@ -12,7 +12,7 @@ function fromText(url: string): Uint8Array {
 
 async function* pieces(url: string): AsyncGenerator<Uint8Array> {
   if (url.startsWith('data:')) return yield fromText(url)
-  const reply = await fetch(url)
+  const reply = await fetch(url, { priority: 'low' })
   if (!reply.ok || !reply.body) throw new Error(`Could not load ${url}`)
   const reader = reply.body.getReader()
   for (;;) {
